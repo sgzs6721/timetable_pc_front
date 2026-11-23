@@ -1,15 +1,15 @@
 import { Button, Form, Input, Modal, Popconfirm, Space, Switch, Tabs, message } from 'antd'
 import { useEffect, useState } from 'react'
-import { delJson, postJson, putJson } from '../api/biz'
+import { delJson, getJson, postJson, putJson } from '../api/biz'
 import { ShareAltOutlined } from '@ant-design/icons'
 import { AppIcon, copyPlainText, genderText, money, studentStatusText, tell } from './kit'
-import type { Student, Named, PayRecord, PayLaunch, CheckRecord } from './students-model'
+import type { Student, Named, PayRecord, PayLaunch } from './students-model'
 import { CardDesk } from './student-card-desk'
 import { CampusTransfer } from './student-campus-transfer'
 import { BirthDateItem, PhoneActions, ProfileSaveButton, campusProfile, coachIdsKey, createdAtText, detailTabKey, profileProblem } from './student-profile'
 import { TeacherPaymentList } from './student-payments'
 import { PaymentEditor } from './student-payment-editor'
-import { CheckInPanel } from './student-checkins'
+import { StudentCheckHistory } from './student-check-history'
 import { StudentPaymentHistory } from './student-payment-history'
 import { FeeItems } from './student-fees'
 import { AssignedCoaches, ChoiceTabs, archiveHint, canArchiveStudent, cardBalanceView, cardValidityLine, checkInBlockReason, isCoachAssignmentDisabled, lastCheckInText, orderedStudentCards, paymentBlockReason, personName, saveActiveCardCoaches, showsCardCoaches } from './students-domain'
@@ -21,8 +21,7 @@ export function StudentDetail(props: {
   campuses: Named[]
   groups: Named[]
   services: Named[]
-  payments: PayRecord[]
-  checks: CheckRecord[]
+  detailRevision: number
   financialHidden: boolean
   accessOn: boolean
   accessVisible: boolean
@@ -45,6 +44,19 @@ export function StudentDetail(props: {
   const [activeCardId, setActiveCardId] = useState<number | undefined>(cards[0]?.id)
   const [paymentCardId, setPaymentCardId] = useState<number | undefined>(cards[0]?.id)
   const [detailTab, setDetailTab] = useState(detailTabKey(props.tab))
+  const [paymentSnapshot, setPaymentSnapshot] = useState<{ revision: number; rows: PayRecord[] }>()
+  const [historyNeedsPayments, setHistoryNeedsPayments] = useState(-1)
+  const [fullHistory, setFullHistory] = useState(false)
+  const needPayments = detailTab === 'pay' || !!props.payOpen || historyNeedsPayments === props.detailRevision
+  const payments = paymentSnapshot?.revision === props.detailRevision ? paymentSnapshot?.rows || [] : []
+  useEffect(() => {
+    if (!needPayments || paymentSnapshot?.revision === props.detailRevision) return
+    let current = true
+    getJson<PayRecord[]>(`/payment-records/student/${student.id}`).then((rows) => {
+      if (current) setPaymentSnapshot({ revision: props.detailRevision, rows })
+    }).catch((error) => { if (current) message.error(tell(error, '加载缴费记录失败')) })
+    return () => { current = false }
+  }, [needPayments, student.id, props.detailRevision, paymentSnapshot?.revision])
   useEffect(() => { setDetailTab(detailTabKey(props.tab)) }, [props.tab])
   const activeCard = cards.find((card) => card.id === activeCardId) || cards[0]
   const balance = activeCard ? cardBalanceView(activeCard) : null
@@ -291,9 +303,9 @@ export function StudentDetail(props: {
                   }}>记入缴费</Button>
                 </div>
               ))}</div> : null}
-              {props.financialHidden ? <TeacherPaymentList payments={props.payments} cards={student.cards || []} /> : <StudentPaymentHistory
+              {props.financialHidden ? <TeacherPaymentList payments={payments} cards={student.cards || []} /> : <StudentPaymentHistory
                 student={student}
-                rows={props.payments}
+                rows={payments}
                 parentPaidIds={props.parentPaidIds}
                 manage={props.manage}
                 focusCardId={activeCard?.id}
@@ -315,7 +327,7 @@ export function StudentDetail(props: {
                 coaches={props.coaches}
                 groups={props.groups}
                 services={props.services}
-                payments={props.payments}
+                payments={payments}
                 preferredCardId={paymentCardId || activeCard?.id}
                 onClose={() => props.setPayOpen(null)}
                 onSaved={async () => { props.setPayOpen(null); await props.onChanged() }}
@@ -327,10 +339,14 @@ export function StudentDetail(props: {
           key: 'check',
           label: '打卡记录',
           children: (
-            <CheckInPanel
+            <StudentCheckHistory
+              key={`${student.id}:${props.detailRevision}`}
+              active={detailTab === 'check'}
+              fullHistory={fullHistory}
+              onOverview={() => setFullHistory(true)}
+              onComplete={() => setHistoryNeedsPayments(props.detailRevision)}
               student={student}
-              rows={props.checks}
-              payments={props.payments}
+              payments={payments}
               groups={props.groups}
               financialHidden={props.financialHidden}
               coaches={props.coaches}

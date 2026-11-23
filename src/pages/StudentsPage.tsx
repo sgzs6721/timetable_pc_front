@@ -7,7 +7,7 @@ import { AppIcon, NeedCampus, PageHead, genderText, money, studentStatusText, te
 import { StudentDetail } from './student-detail'
 import { AddStudent, CoachTransfer } from './student-profile'
 import { QuickCheckIn } from './student-quick-checkin'
-import type { CheckRecord, Named, PayLaunch, PayRecord, Student } from './students-model'
+import type { Named, PayLaunch, Student } from './students-model'
 import {
   CatalogHold, CatalogLoadContext, assignBlock, campusOffline, cardBalanceView, checkInBlockReason,
   hasTeacherVisibleStudentCard, isCoachAssignmentDisabled, listBalanceText, listCardCategory, listCoachText,
@@ -71,9 +71,8 @@ export function StudentsPage() {
   const catalogSeq = useRef({ groups: 0, coaches: 0, services: 0 })
   const [campuses, setCampuses] = useState<Named[]>([])
   const [detail, setDetail] = useState<Student | null>(null)
-  const [payments, setPayments] = useState<PayRecord[]>([])
-  const [checks, setChecks] = useState<CheckRecord[]>([])
-  const [financialHidden, setFinancialHidden] = useState(false)
+  const detailRequest = useRef(0)
+  const [detailRevision, setDetailRevision] = useState(0)
   const [accessOn, setAccessOn] = useState(false)
   const [accessVisible, setAccessVisible] = useState(false)
   const [feeItems, setFeeItems] = useState<Array<Record<string, unknown>>>([])
@@ -220,27 +219,20 @@ export function StudentsPage() {
   }, [params])
 
   async function openDetail(id: number) {
+    const revision = ++detailRequest.current
     const student = await getJson<Student>(`/students/${id}`)
+    if (revision !== detailRequest.current) return
+    setDetailRevision(revision)
     setDetail(student)
-    const [bootstrap, listed] = await Promise.all([
-      getJson<{ paymentRecords?: PayRecord[]; consumptions?: CheckRecord[]; financialDetailsHidden?: boolean }>('/consumptions/course-tab-bootstrap', { studentId: id }).catch(() => null),
-      getJson<PayRecord[]>(`/payment-records/student/${id}`).catch(() => [] as PayRecord[]),
-    ])
-    const fresh = new Map((listed || []).map((item) => [Number(item.id), item]))
-    const base = bootstrap?.paymentRecords?.length ? bootstrap.paymentRecords : (listed || [])
-    const seen = new Set(base.map((item) => Number(item.id)))
-    const merged = base.map((item) => {
-      const next = fresh.get(Number(item.id))
-      return next ? { ...item, remainingHours: next.remainingHours ?? item.remainingHours, createTime: item.createTime || next.createTime } : item
-    })
-    setPayments([...merged, ...(listed || []).filter((item) => !seen.has(Number(item.id)))])
-    setChecks(bootstrap?.consumptions || [])
-    setFinancialHidden(bootstrap?.financialDetailsHidden === true)
     const access = await getJson<{ enabled?: boolean; visible?: boolean }>(`/parent-admin/students/${id}/access`).catch(() => null)
+    if (revision !== detailRequest.current) return
     setAccessVisible(Boolean(access?.visible))
     setAccessOn(Boolean(access?.enabled))
-    setFeeItems(await getJson<Array<Record<string, unknown>>>(`/parent-admin/students/${id}/fee-items`).catch(() => []))
+    const fees = await getJson<Array<Record<string, unknown>>>(`/parent-admin/students/${id}/fee-items`).catch(() => [])
+    if (revision !== detailRequest.current) return
+    setFeeItems(fees)
     const marks = await getJson<{ unbookedOrders?: Array<Record<string, unknown>>; paymentRecordIds?: number[] }>(`/parent-admin/students/${id}/pay-marks`).catch(() => null)
+    if (revision !== detailRequest.current) return
     setOrders(marks?.unbookedOrders || [])
     setParentPaidIds((marks?.paymentRecordIds || []).map((item) => Number(item)).filter((item) => item > 0))
   }
@@ -526,18 +518,18 @@ export function StudentsPage() {
           </Form>
         ) : null}
       </Modal>
-      <Drawer rootClassName="student-detail-drawer" title={detail ? `${detail.name} · 学员详情` : '学员详情'} width={680} open={!!detail} onClose={() => { setDetail(null); setParams({}) }}>
+      <Drawer rootClassName="student-detail-drawer" title={detail ? `${detail.name} · 学员详情` : '学员详情'} width={680} open={!!detail} onClose={() => { ++detailRequest.current; setDetail(null); setParams({}) }}>
         {detail ? (
           <StudentDetail
+            key={detail.id}
             tab={params.get('tab') || ''}
             student={detail}
             coaches={coaches}
             campuses={campuses}
             groups={groups}
             services={services}
-            payments={payments}
-            checks={checks}
-            financialHidden={financialHidden}
+            detailRevision={detailRevision}
+            financialHidden={!managesStudents(shell.user, currentOrg, detail.campusId ?? campusId)}
             accessOn={accessOn}
             accessVisible={accessVisible}
             feeItems={feeItems}
@@ -558,6 +550,7 @@ export function StudentsPage() {
             }}
             onLocal={(patch) => patchStudent(detail.id, patch)}
             onDeleted={() => {
+              ++detailRequest.current
               setDetail(null)
               setParams({})
               load().catch(() => undefined)
@@ -603,6 +596,7 @@ export function StudentsPage() {
         groups={groups}
         onClose={() => { setCheckStudent(null); setCheckCardId(undefined); setCheckCardLocked(false) }}
         onDone={(studentId, hours, amount) => {
+          if (detail?.id === studentId) void openDetail(studentId).catch((error) => message.error(tell(error, '刷新打卡记录失败')))
           const current = rows.find((item) => item.id === studentId)
           if (current) {
             patchStudent(studentId, {

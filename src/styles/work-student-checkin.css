@@ -1,4 +1,9 @@
 /* Student check-in */
+.student-check-history-footer {
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--ink-3);
+}
 .quick-checkin-modal .ant-modal-content {
   background: #f7f9fd;
 }

@@ -22,6 +22,12 @@ export async function getJson(path: string, query: Record<string, unknown> = {})
   if (path === '/students/11') return checkInStudent
   if (path === '/payment-records/student/11') return checkInPayments
   if (path === '/consumptions/student/11') return checkInRecords
+  if (path === '/consumptions/course-history-window' || path === '/consumptions/course-tab-bootstrap') {
+    const history = Array.from({ length: 45 }, (_, index) => ({ ...checkInRecords[index % checkInRecords.length], id: 100 - index }))
+    if (path.endsWith('bootstrap')) return { consumptions: history, paymentRecords: checkInPayments }
+    const remaining = history.filter(row => !query.beforeId || row.id < Number(query.beforeId))
+    return { consumptions: remaining.slice(0, 20), nextBeforeId: remaining.length > 20 ? remaining[19].id : null }
+  }
   if (path === '/students/campus-summary') return { studentCount: 1, activeStudentCount: 1, totalHours: 20, consumedHours: 2 }
   if (path === '/salary/class-hours') return {
     rangeLabel: '2026年11月', summaryHours: 2, summaryAmount: 240, summaryTeacherCount: 1,
