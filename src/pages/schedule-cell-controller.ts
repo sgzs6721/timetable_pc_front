@@ -1,5 +1,5 @@
 import { Modal, message } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getJson } from '../api/biz'
 import { tell } from './kit'
@@ -7,6 +7,7 @@ import { normalizeCheckInOnly, type CourseMember, type Schedule, type TargetOpti
 import { CARD_MARKER, cardIdFromPricing, courseMembersWarning, courseTargetWarning, fallbackCourseMembers, minOpenWarning, pricingChoices, resolveMinOpen, resolveMaxOpen, sortTargetOptions, studentScheduleBlock } from './schedule-targets'
 import { DAY_LABELS, durationLabel, freeUntil, fromMinutes, parseTrialConfig, toMinutes } from './schedule-board-helpers'
 import { filterActionScheduleRecords } from './schedule-action-records'
+import { templateEchoForCell } from './schedule-cell-template'
 import type { CellDialogProps } from './schedule-cell-dialog'
 import { serviceBlockers, serviceStartOptions } from './schedule-service'
 import { isScheduleConflictMessage } from './schedule-policy'
@@ -74,7 +75,7 @@ export function useCellDialogController(props: CellDialogProps) {
     setCoachIds(cell.schedule?.coachIds || (cell.schedule?.coachId ? [cell.schedule.coachId] : []))
     setExcluded(cell.schedule?.excludedStudentIds || [])
     setBlockedCourseId(0)
-    const preferred = Number(cell.schedule?.campusId || props.campusId || 0)
+    const preferred = Number(cell.schedule?.campusId || cell.campusId || props.campusId || 0)
     const nextCampus = campusChoices.some((item) => item.id === preferred) ? preferred : (campusChoices[0]?.id || props.campusId)
     setDialogCampusId(nextCampus)
   }, [cell])
@@ -199,6 +200,11 @@ export function useCellDialogController(props: CellDialogProps) {
     setQuery('')
     Modal.info({ title: '提示', content: '所有人全部请假了，那这个课就取消了。', okText: '知道了' })
   }, [cell?.schedule])
+
+  const echo = useMemo(() => {
+    if (!cell || props.batchCount || !props.instanceSchedules || !props.templateHistory) return undefined
+    return templateEchoForCell(cell, startTime, props.instanceSchedules, props.templateHistory)
+  }, [cell, startTime, props.batchCount, props.instanceSchedules, props.templateHistory])
 
   if (!cell) return null
   const pricing = choices.find((item) => item.key === pricingKey)
@@ -631,6 +637,7 @@ export function useCellDialogController(props: CellDialogProps) {
     setRestoring,
     dialogCampusId,
     cell,
+    echo,
     campusChoices,
     dialogCampusName,
     selected,

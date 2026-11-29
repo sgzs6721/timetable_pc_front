@@ -1,5 +1,5 @@
 import type { Schedule } from './schedule-model'
-import { clockText, scheduleName } from './schedule-board-helpers'
+import { clockText, formatIso, scheduleName } from './schedule-board-helpers'
 
 export function scheduleSlotKey(schedule: Schedule): string {
   return clockText(schedule.startTime).slice(0, 5)
@@ -42,18 +42,30 @@ function templateIdentity(schedule: Schedule): string {
   ].join('|')
 }
 
-function pickEffectiveTemplateVersion(versions: Schedule[], targetDate: Date): Schedule | null {
+export function pickEffectiveTemplateVersion(versions: Schedule[], targetDate: Date): Schedule | null {
+  const now = new Date()
+  const today = formatIso(now)
+  const isToday = formatIso(targetDate) === today
   let active: Schedule | null = null
   for (const version of versions) {
     const effective = parseLocalDate(String(version.effectiveStartDate || ''))
     if (effective && effective.getTime() > targetDate.getTime()) continue
+    if (isToday && version.effectiveStartDate === today && version.createTime && version.startTime) {
+      const created = new Date(version.createTime.replace(' ', 'T'))
+      const start = clockText(version.startTime)
+      const currentTime = now.toTimeString().slice(0, 5)
+      if (!Number.isNaN(created.getTime()) && created.toTimeString().slice(0, 5) > start && start <= currentTime) continue
+    }
     if (!active) {
       active = version
       continue
     }
     const nextTime = effectiveTime(version)
     const currentTime = effectiveTime(active)
-    if (nextTime > currentTime || (nextTime === currentTime && Number(version.id || 0) > Number(active.id || 0))) {
+    const created = (version.createTime || '').replace(' ', 'T')
+    const previousCreated = (active.createTime || '').replace(' ', 'T')
+    const newer = created === previousCreated ? Number(version.id || 0) > Number(active.id || 0) : created > previousCreated
+    if (nextTime > currentTime || (nextTime === currentTime && newer)) {
       active = version
     }
   }

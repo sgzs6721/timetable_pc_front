@@ -5,7 +5,7 @@ import { delJson, getJson, postJson, putJson } from '../api/biz'
 import type { Campus } from '../api/types'
 import { hasSalesCampusScope } from '../access'
 import { tell, todayIso, useShell } from './kit'
-import { normalizeCheckInOnly, type DayDialog, type Schedule, type Timetable, type TimetableGroup } from './schedule-model'
+import { normalizeCheckInOnly, type DayDialog, type Schedule, type ScheduleEditorCell, type Timetable, type TimetableGroup } from './schedule-model'
 import { DAY_LABELS, clockText, duplicateTimetableName, freeUntil, fromMinutes, latestTemplateSchedules, mondayOf, scheduleCampusLegend, slotsOf, splitBoardHead, timetableCampusIds, toMinutes, weekLimits } from './schedule-board-helpers'
 import { timetableBody, timetableOwner } from './schedule-board-fields'
 import { toDayCourses } from './schedule-day-dialog'
@@ -30,11 +30,13 @@ export function useScheduleController() {
   const [weekStart, setWeekStart] = useState(mondayOf(todayIso()))
   const [mode, setMode] = useState<'instance' | 'template'>('instance')
   const [schedules, setSchedules] = useState<Schedule[]>([])
-  const [templateSchedules, setTemplateSchedules] = useState<Schedule[]>([])
+  const [templateHistory, setTemplateHistory] = useState<Schedule[]>([])
+  const templateSchedules = useMemo(() => latestTemplateSchedules(templateHistory), [templateHistory])
+  const weekRequestId = useRef(0)
   const [creating, setCreating] = useState(false)
   const [createSource, setCreateSource] = useState<Timetable | null>(null)
   const [editing, setEditing] = useState(false)
-  const [cell, setCell] = useState<{ day: number; date: string; start: string; end: string; slotStart?: string; slotEnd?: string; schedule?: Schedule; echo?: { name: string; status: 'leave' | 'delete'; scheduleId: number; time?: string } } | null>(null)
+  const [cell, setCell] = useState<ScheduleEditorCell | null>(null)
   const [placement, setPlacement] = useState<{ kind: 'move' | 'copy'; schedule: Schedule; targets: Array<{ day: number; date: string; start: string; end: string }> } | null>(null)
   const [batch, setBatch] = useState<string[]>([])
   const [deleting, setDeleting] = useState(false)
@@ -208,23 +210,25 @@ export function useScheduleController() {
   }
 
   async function loadWeek(timetable = current) {
-    if (!timetable) return
+    const requestId = ++weekRequestId.current
+    if (!timetable) {
+      setInstantiatedWeeksLoading(false)
+      return
+    }
     setInstantiatedWeeksLoading(true)
     try {
-      const [list, weekRows] = await Promise.all([
+      const [list, weekRows, rows] = await Promise.all([
         getJson<Schedule[]>(`/schedules/timetable/${timetable.id}/week`, { weekStart }),
         getJson<InstantiatedWeek[]>(`/schedules/timetable/${timetable.id}/instantiated-weeks`).catch(() => []),
+        Number(timetable.isWeekly) === 1 ? getJson<Schedule[]>(`/schedules/timetable/${timetable.id}`) : [],
       ])
+      if (weekRequestId.current !== requestId) return
       setSchedules(list || [])
       setInstantiatedWeeks(buildInstantiatedWeekOptions(weekRows))
-      if (Number(timetable.isWeekly) === 1) {
-        const rows = await getJson<Schedule[]>(`/schedules/timetable/${timetable.id}`)
-        setTemplateSchedules(latestTemplateSchedules(rows || []))
-      } else {
-        setTemplateSchedules([])
-      }
+      setTemplateHistory(rows || [])
+      return list || []
     } finally {
-      setInstantiatedWeeksLoading(false)
+      if (weekRequestId.current === requestId) setInstantiatedWeeksLoading(false)
     }
   }
 
@@ -627,6 +631,7 @@ export function useScheduleController() {
     mode,
     schedules,
     templateSchedules,
+    templateHistory,
     instantiatedWeeks,
     instantiatedWeeksLoading,
     creating,

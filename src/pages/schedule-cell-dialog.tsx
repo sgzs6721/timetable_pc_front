@@ -1,12 +1,13 @@
 import { Modal, Select, Switch, message } from 'antd'
 import { AppIcon, tell } from './kit'
-import type { Schedule } from './schedule-model'
+import type { Schedule, ScheduleEditorCell } from './schedule-model'
 import { cardSummary, courseMembersWarning, courseTargetWarning, hoursAmount, scheduleHoursLabel, scheduleInstanceCardLabel, studentHoursExpired, studentScheduleBlock } from './schedule-targets'
 import { DAY_LABELS, clockText, durationLabel, fromMinutes, genderIconName, toMinutes } from './schedule-board-helpers'
+import type { CellTemplateEcho } from './schedule-cell-template'
 import { useCellDialogController } from './schedule-cell-controller'
 
 export interface CellDialogProps {
-cell: { day: number; date: string; start: string; end: string; slotStart?: string; slotEnd?: string; schedule?: Schedule; echo?: { name: string; status: 'leave' | 'delete'; scheduleId: number; time?: string } } | null
+cell: ScheduleEditorCell | null
 campusId: number
 campusName: string
 campuses: Array<{ id: number; name: string }>
@@ -19,13 +20,15 @@ batchCount: number
 timetableId?: number
 weekStart: string
 templateSchedules?: Schedule[]
+templateHistory?: Schedule[]
+instanceSchedules?: Schedule[]
 dayLessons: Schedule[]
 dayStart: string
 dayEnd: string
 onClose: () => void
 onSave: (values: { courseName: string; targetType?: string; targetId?: number; coachIds?: number[]; note?: string; checkInOnly?: boolean; studentCardId?: number; studentId?: number; pricingStudentGroupId?: number; pricingCourseType?: string; serviceQuantity?: number; memberCardBindings?: Array<{ studentId: number; studentCardId: number }>; excludedStudentIds?: number[]; occupy?: boolean; startTime?: string; endTime?: string; campusId?: number }) => Promise<void>
 onLeave: () => Promise<void>
-onRestore: () => Promise<void>
+onRestore: (echo: CellTemplateEcho | undefined, start: string, end: string, campusId: number) => Promise<void>
 onDelete: () => Promise<void>
 onBeginMove: () => void
 onBeginCopy: () => void
@@ -35,7 +38,7 @@ onStudent: (action: 'add' | 'remove' | 'leave' | 'restore', studentId: number) =
 export function CellDialog(input: CellDialogProps) {
   const vm = useCellDialogController(input)
   if (!vm) return null
-  const { props, optionsLoading, optionsError, target, setTarget, query, setQuery, searchOpen, setSearchOpen, pricingKey, setPricingKey, pricingOpen, setPricingOpen, serviceQuantity, setServiceQuantity, members, membersLoaded, excluded, setExcluded, memberCards, membersOpen, setMembersOpen, instancesOpen, setInstancesOpen, cardDraftId, setCardDraftId, trialConfig, trialOn, setTrialOn, trialDuration, setTrialDuration, halfPosition, note, setNote, checkInOnly, setCheckInOnly, startTime, endTime, coachIds, setCoachIds, recordsOpen, setRecordsOpen, recordsScope, setRecordsScope, recordsLoading, saving, leaving, setLeaving, deleting, setDeleting, restoring, setRestoring, dialogCampusId, cell, campusChoices, dialogCampusName, selected, choices, instances, sameCourse, occupied, onLeave, batching, existing, pricing, pricingRequiredAmount, pricingQuantityBlocked, saveBlocked, showPricing, duration, room, trialSwitchDisabled, keyword, visibleOptions, coachChoices, canLeave, openWarning, scheduleUnchanged, lessonSlotStart, lessonSecondStart, showLessonHalf, firstHalfAvailable, secondHalfAvailable, trialHourBase, trialHourSecond, trialHourSecondAvailable, durationHint, recordRows, shownMembers, shownInstances, cardMember, serviceStarts, chooseServiceStart, shiftStart, shiftDuration, chooseHalf, chooseTrialHour, chooseLessonHalf, changeDialogCampus, choose, confirmOccupy, save, openRecords, openStudentRecords, toggleStudent, openCardPicker, closeCardPicker, confirmCardPicker } = vm
+  const { props, optionsLoading, optionsError, target, setTarget, query, setQuery, searchOpen, setSearchOpen, pricingKey, setPricingKey, pricingOpen, setPricingOpen, serviceQuantity, setServiceQuantity, members, membersLoaded, excluded, setExcluded, memberCards, membersOpen, setMembersOpen, instancesOpen, setInstancesOpen, cardDraftId, setCardDraftId, trialConfig, trialOn, setTrialOn, trialDuration, setTrialDuration, halfPosition, note, setNote, checkInOnly, setCheckInOnly, startTime, endTime, coachIds, setCoachIds, recordsOpen, setRecordsOpen, recordsScope, setRecordsScope, recordsLoading, saving, leaving, setLeaving, deleting, setDeleting, restoring, setRestoring, dialogCampusId, cell, echo, campusChoices, dialogCampusName, selected, choices, instances, sameCourse, occupied, onLeave, batching, existing, pricing, pricingRequiredAmount, pricingQuantityBlocked, saveBlocked, showPricing, duration, room, trialSwitchDisabled, keyword, visibleOptions, coachChoices, canLeave, openWarning, scheduleUnchanged, lessonSlotStart, lessonSecondStart, showLessonHalf, firstHalfAvailable, secondHalfAvailable, trialHourBase, trialHourSecond, trialHourSecondAvailable, durationHint, recordRows, shownMembers, shownInstances, cardMember, serviceStarts, chooseServiceStart, shiftStart, shiftDuration, chooseHalf, chooseTrialHour, chooseLessonHalf, changeDialogCampus, choose, confirmOccupy, save, openRecords, openStudentRecords, toggleStudent, openCardPicker, closeCardPicker, confirmCardPicker } = vm
 
   return (
     <Modal className="sheet-modal" open centered onCancel={props.onClose} footer={null} destroyOnHidden width={620} closable={false}>
@@ -53,19 +56,19 @@ export function CellDialog(input: CellDialogProps) {
         </div>
       </header>
 
-      {cell.echo ? (
+      {echo ? (
         <div className="sheet-echo">
           <span className="sheet-echo-label">固定课表原内容</span>
           <div className="sheet-echo-main">
-            <b>{cell.echo.name}</b>
-            <i className={cell.echo.status === 'delete' ? 'is-delete' : ''}>{cell.echo.status === 'delete' ? '本次已删除' : '本次已请假'}</i>
+            <b>{echo.name}</b>
+            <i className={echo.status === 'delete' ? 'is-delete' : ''}>{echo.status === 'delete' ? '本次已删除' : '本次已请假'}</i>
           </div>
-          {cell.echo.time ? <small>{cell.echo.time}</small> : null}
+          {echo.time ? <small>{echo.time}</small> : null}
           <button type="button" disabled={restoring} onClick={() => {
-            const leaveEcho = cell.echo?.status === 'leave'
+            const leaveEcho = echo?.status === 'leave'
             const run = () => {
               setRestoring(true)
-              props.onRestore().catch((error) => message.error(tell(error, '恢复失败'))).finally(() => setRestoring(false))
+              props.onRestore(echo, startTime, endTime, dialogCampusId).catch((error) => message.error(tell(error, '恢复失败'))).finally(() => setRestoring(false))
             }
             if (!leaveEcho) {
               run()
@@ -84,7 +87,7 @@ export function CellDialog(input: CellDialogProps) {
 
       {occupied ? (
         <div className="sheet-occupied">
-          {cell.echo ? null : (
+          {echo ? null : (
             <>
               <b>当前为占用时间段</b>
               <p>该时间段没有可展示的原始排课内容。</p>
@@ -390,13 +393,13 @@ export function CellDialog(input: CellDialogProps) {
               })}
             </section>
           ) : existing ? (
-            canLeave && !cell.echo ? (
+            canLeave && !echo ? (
               <div className="sheet-actions">
                 <button type="button" className="is-blue" disabled={leaving} onClick={props.onBeginMove}>移动</button>
                 <button type="button" className="is-violet" disabled={leaving} onClick={props.onBeginCopy}>复制</button>
                 <button type="button" className="is-orange" disabled={leaving} onClick={async () => {
                   setLeaving(true)
-                  try { await (onLeave ? props.onRestore() : props.onLeave()) } catch (error) { message.error(tell(error, '操作失败')) } finally { setLeaving(false) }
+                  try { await (onLeave ? props.onRestore(echo, startTime, endTime, dialogCampusId) : props.onLeave()) } catch (error) { message.error(tell(error, '操作失败')) } finally { setLeaving(false) }
                 }}>{leaving ? (onLeave ? '销假中...' : '请假中...') : (onLeave ? '销假' : '请假')}</button>
                 <button type="button" className="is-red" disabled={deleting || leaving} onClick={() => Modal.confirm({
                   title: '删除排课',

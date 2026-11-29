@@ -6,7 +6,7 @@ import { AppIcon, NeedCampus, PageHead, tell, todayIso } from './kit'
 import {
   DAY_LABELS, addDays, boardHoursText, clockText,
   formatTimetableTime, freeUntil, fromMinutes, visibleLeaveSlices,
-  ownerGenderIcon, scheduleInstanceKey, templateEchoForCell, timetableMeta,
+  ownerGenderIcon, scheduleInstanceKey, timetableMeta,
   toMinutes,
   weekRangeLabel,
 } from './schedule-board-helpers'
@@ -490,7 +490,6 @@ export function SchedulePage() {
                                   end: slot.end,
                                   slotStart: slot.start,
                                   slotEnd: slot.end,
-                                  echo: templateMode ? undefined : templateEchoForCell(day, date, slot.start, undefined, schedules, templateSchedules),
                                 })
                               }}
                             >
@@ -560,7 +559,6 @@ export function SchedulePage() {
                                   end: segment.end,
                                   slotStart: segment.start,
                                   slotEnd: segment.end,
-                                  echo: templateMode ? undefined : templateEchoForCell(day, date, segment.start, undefined, schedules, templateSchedules),
                                 })
                               }}
                             />
@@ -583,7 +581,8 @@ export function SchedulePage() {
                         }) : null}
                         {!selecting && cancelMarks.map((segment) => {
                           const frame = rangeFrame(segment.start, segment.end, slots)
-                          const actionable = !!segment.leaveScheduleId && canManageCurrent && !archived && Number(current.status) !== 2
+                          const leaveId = segment.leaveScheduleId
+                          const actionable = (segment.wholeTemplate || !!leaveId) && !deleting && !placement && canManageCurrent && !archived && Number(current.status) !== 2
                           const style = { top: frame.top, height: frame.height }
                           if (!actionable) {
                             return <div key={`cancel-${segment.key}`} className="tt-cancel" aria-label="已删除的固定课表时段" style={style} />
@@ -593,25 +592,26 @@ export function SchedulePage() {
                               key={`cancel-${segment.key}`}
                               type="button"
                               className="tt-cancel is-action"
-                              aria-label="请假后的固定课表时段"
+                              aria-label={`${segment.leaveScheduleId ? '请假' : '缺课'}时段 ${segment.start}-${segment.end}`}
                               style={style}
-                              onContextMenu={(event) => {
+                              onContextMenu={leaveId ? (event) => {
                                 event.preventDefault()
-                                if (segment.leaveScheduleId) restoreLeave(segment.leaveScheduleId, date)
-                              }}
+                                restoreLeave(leaveId, date)
+                              } : undefined}
                               onClick={() => {
-                                const leave = comparison.schedules.find((item) => Number(item.id) === segment.leaveScheduleId)
-                                if (!leave || selecting || deleting || placement) return
-                                if (!ensureScheduleDateManageable(Number(leave.campusId || activeTimetableCampusId), date)) return
+                                const leave = leaveId ? comparison.schedules.find((item) => Number(item.id) === leaveId) : undefined
+                                const campusId = Number(leave?.campusId || segment.template.campusId || activeTimetableCampusId)
+                                if (!ensureScheduleDateManageable(campusId, date)) return
                                 setCell({
                                   day,
                                   date,
                                   start: segment.start,
                                   end: segment.end,
-                                  slotStart: slotContaining(segment.start, slots)?.start,
-                                  slotEnd: slotContaining(segment.start, slots)?.end,
+                                  slotStart: leave ? slotContaining(segment.start, slots)?.start : segment.start,
+                                  slotEnd: leave ? slotContaining(segment.start, slots)?.end : segment.end,
+                                  missingTemplateId: leave ? undefined : segment.template.id,
+                                  campusId,
                                   schedule: leave,
-                                  echo: templateEchoForCell(day, date, segment.start, leave, schedules, templateSchedules),
                                 })
                               }}
                             />
@@ -694,7 +694,6 @@ export function SchedulePage() {
                                   slotStart: slotContaining(clockText(lesson.startTime), slots)?.start,
                                   slotEnd: slotContaining(clockText(lesson.startTime), slots)?.end,
                                   schedule: lesson,
-                                  echo: templateMode ? undefined : templateEchoForCell(day, date, clockText(lesson.startTime), lesson, schedules, templateSchedules),
                                 })
                               }}
                             >

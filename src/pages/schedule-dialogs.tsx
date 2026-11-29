@@ -18,7 +18,7 @@ function showScheduleMutationError(error: unknown, fallback: string) {
 }
 
 export function ScheduleDialogs({ vm }: { vm: ReturnType<typeof useScheduleController> }) {
-  const { setSelecting, current, weekStart, mode, templateSchedules, creating, setCreating, createSource, setCreateSource, editing, setEditing, cell, setCell, setPlacement, batch, setBatch, setDeleting, overview, setOverview, dayDialog, setDayDialog, lookup, setLookup, dragAction, setDragAction, shell, campusId, campusName, manageableScheduleCampuses, activeTimetableCampusId, managesCampus, canManageCurrent, timetableLocked, days, templateMode, boardSchedules, slots, loadGroups, loadWeek, saveCell, removeSchedule, leaveSchedule, moveSchedule, copySchedule, assertScheduleDateManageable, assertTemplateDayManageable } = vm
+  const { setSelecting, current, weekStart, mode, templateSchedules, templateHistory, schedules, creating, setCreating, createSource, setCreateSource, editing, setEditing, cell, setCell, setPlacement, batch, setBatch, setDeleting, overview, setOverview, dayDialog, setDayDialog, lookup, setLookup, dragAction, setDragAction, shell, campusId, campusName, manageableScheduleCampuses, activeTimetableCampusId, managesCampus, canManageCurrent, timetableLocked, days, templateMode, boardSchedules, slots, loadGroups, loadWeek, saveCell, removeSchedule, leaveSchedule, moveSchedule, copySchedule, assertScheduleDateManageable, assertTemplateDayManageable } = vm
   const serviceTimetable = String(current?.ownerType || '').toUpperCase() === 'SERVICE'
   const timetableCampuses = serviceTimetable && current?.campusId
     ? manageableScheduleCampuses.filter((item) => Number(item.id) === Number(current.campusId))
@@ -61,6 +61,8 @@ export function ScheduleDialogs({ vm }: { vm: ReturnType<typeof useScheduleContr
         timetableId={current?.id}
         weekStart={weekStart}
         templateSchedules={templateSchedules}
+        templateHistory={templateHistory}
+        instanceSchedules={Number(current?.isWeekly) === 1 && !templateMode && !serviceTimetable ? schedules : undefined}
         dayLessons={cell ? boardSchedules.filter((item) => templateMode ? item.dayOfWeek === cell.day : (item.scheduleDate ? item.scheduleDate === cell.date : item.dayOfWeek === cell.day)) : []}
         dayStart={slots[0]?.start || '09:00'}
         dayEnd={slots[slots.length - 1]?.end || '18:00'}
@@ -101,53 +103,53 @@ export function ScheduleDialogs({ vm }: { vm: ReturnType<typeof useScheduleContr
         }}
         onLeave={async () => {
           if (!cell?.schedule?.id) return
-          const name = cell.schedule.displayName || cell.schedule.courseName || '原排课'
-          const scheduleId = cell.schedule.id
-          await leaveSchedule(cell.schedule, cell.date)
+          const result = await leaveSchedule(cell.schedule, cell.date)
           message.success('已请假')
-          await loadWeek()
-          setCell({ day: cell.day, date: cell.date, start: cell.start, end: cell.end, slotStart: cell.slotStart, slotEnd: cell.slotEnd, echo: { name, status: 'leave', scheduleId } })
+          const rows = await loadWeek()
+          const leave = rows?.find((row) => row.id === (result?.id || cell.schedule?.id)
+            && row.scheduleDate === cell.date && Number(row.uiChangeStatus) === 3)
+          setCell(leave ? { ...cell, schedule: leave } : null)
         }}
-        onRestore={async () => {
-          if (!cell || !current) return
+        onRestore={async (echo, start, end, selectedCampusId) => {
+          if (!cell || !current || !start || !end || start >= end) return
           assertTemplateDayManageable(cell.day)
-          assertScheduleDateManageable(Number(cell.schedule?.campusId || activeTimetableCampusId), templateMode ? '' : cell.date)
-          if (cell.echo?.status === 'delete') {
-            const template = templateSchedules.find((item) => Number(item.dayOfWeek) === cell.day && clockText(item.startTime) === cell.start)
-            if (!template?.id) {
-              message.warning('未找到可恢复的原课时')
-              return
-            }
-            const override = cell.schedule
-            if (override?.id && override.scheduleDate && Number(override.templateScheduleId || 0) !== Number(override.id)) {
-              await delJson(`/schedules/${override.id}`)
+          const leave = echo?.leave || (cell.schedule?.uiChangeStatus === 3 && start === cell.start ? cell.schedule : undefined)
+          const campus = selectedCampusId || echo?.template.campusId || activeTimetableCampusId
+          assertScheduleDateManageable(Number(leave?.campusId || echo?.active?.campusId || campus), cell.date)
+          if (leave?.id) {
+            await postJson(`/schedules/${leave.id}/restore`)
+            message.success('已销假')
+          } else if (echo?.status === 'delete') {
+            const { active, template } = echo
+            if (active?.id && active.scheduleDate && active.templateScheduleId != null && active.templateScheduleId !== active.id) {
+              await delJson(`/schedules/${active.id}`)
             } else {
+              assertScheduleDateManageable(campus, cell.date)
               await postJson('/schedules/cell', {
                 timetableId: current.id,
                 templateScheduleId: template.id,
                 instanceMode: true,
                 dayOfWeek: cell.day,
                 scheduleDate: cell.date,
-                startTime: clockText(template.startTime),
-                endTime: clockText(template.endTime),
+                startTime: start,
+                endTime: end,
                 courseName: template.courseName,
                 targetType: template.targetType,
                 targetId: template.targetId,
+                pricingStudentGroupId: template.pricingStudentGroupId,
+                pricingCourseType: template.pricingCourseType,
+                serviceQuantity: template.serviceQuantity,
                 note: template.note || '',
-                campusId: template.campusId || activeTimetableCampusId,
+                campusId: campus,
               })
             }
             message.success('已恢复原课时')
-            setCell(null)
-            await loadWeek()
+          } else {
+            message.warning('未找到可恢复的原课时')
             return
           }
-          const scheduleId = cell.schedule?.id || cell.echo?.scheduleId
-          if (!scheduleId) return
-          await postJson(`/schedules/${scheduleId}/restore`)
-          message.success('已销假')
-          await loadWeek()
           setCell(null)
+          await loadWeek()
         }}
         onDelete={async () => {
           if (!cell?.schedule?.id) return

@@ -80,6 +80,18 @@ export interface Schedule {
   templateScheduleId?: number
 }
 
+export interface ScheduleEditorCell {
+  day: number
+  date: string
+  start: string
+  end: string
+  slotStart?: string
+  slotEnd?: string
+  schedule?: Schedule
+  missingTemplateId?: number
+  campusId?: number
+}
+
 /** Always emit a real boolean so request cleanup cannot drop `checkInOnly: false`. */
 export function normalizeCheckInOnly(value: unknown): boolean {
   return value === true || value === 1 || value === '1' || value === 'true'

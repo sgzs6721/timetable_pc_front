@@ -63,7 +63,31 @@ for (const fixture of cases) test(`机构/Web 运行时一致：${fixture.name}`
   const institutionCancelled = Object.entries(institution.compareCancelledSegmentsBySlot).flatMap(([slot, segments]) => segments.map((segment) => ({
     ...ranges([segment], minutes(slot), settings.timeIntervalMinutes)[0],
     leaveScheduleId: segment.leaveScheduleId,
+    actionable: !!segment.startTime,
   })))
-  const webCancelled = web.cancelled.map((segment) => ({ start: minutes(segment.start), end: minutes(segment.end), leaveScheduleId: segment.leaveScheduleId }))
+  const webCancelled = web.cancelled.map((segment) => ({ start: minutes(segment.start), end: minutes(segment.end), actionable: segment.wholeTemplate || !!segment.leaveScheduleId, leaveScheduleId: segment.leaveScheduleId }))
   assert.deepEqual(webCancelled, institutionCancelled)
+})
+
+test('切换开始时间后，空缺选最新固定课；已有实例和请假选当日生效版本', () => {
+  const { templateEchoForCell } = load(resolve(root, 'src/pages/schedule-cell-template.ts'))
+  const old = fixed(1, '原学员', '15:30', '16:30')
+  const latest = { ...old, id: 2, courseName: '新学员', effectiveStartDate: '2026-10-25', createTime: '2026-10-25T11:00:00' }
+  const removed = fixed(3, '已移走', '15:00', '16:00', { uiChangeStatus: 3 })
+  const occupied = fixed(4, '占用', '16:30', '17:30', { uiChangeStatus: 4 })
+  const history = [old, latest, removed, occupied]
+  const echo = (start, week = []) => templateEchoForCell({ day: 6, date: '2026-10-24', start: '15:00', end: '16:00' }, start, week, history)
+  assert.equal(echo('15:00'), undefined)
+  assert.equal(echo('16:30'), undefined)
+  assert.equal(echo('15:30').template.id, latest.id)
+  assert.equal(echo('15:30').status, 'delete')
+  assert.equal(echo('15:30').time, '')
+  const unchanged = actual(10, '原学员', '15:30', '16:30')
+  assert.equal(echo('15:30', [unchanged]), undefined)
+  const leave = { ...unchanged, id: 11, uiChangeStatus: 3, leaveReason: '学员请假' }
+  const snapshot = echo('15:30', [leave])
+  assert.equal(snapshot.template.id, old.id)
+  assert.equal(snapshot.leave.id, leave.id)
+  assert.equal(snapshot.status, 'leave')
+  assert.equal(snapshot.time, '学员请假')
 })

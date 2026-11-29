@@ -228,6 +228,10 @@ export function pickLatestTemplate(versions: Schedule[]): Schedule | null {
 }
 
 export function latestTemplateSchedules(rows: Schedule[]): Schedule[] {
+  return selectTemplateVersions(rows, pickLatestTemplate)
+}
+
+export function selectTemplateVersions(rows: Schedule[], pick: (versions: Schedule[]) => Schedule | null): Schedule[] {
   const series = new Map<number, Schedule[]>()
   const legacy = rows.filter((row) => {
     if (row.scheduleDate || !row.templateSeriesId) return true
@@ -242,10 +246,10 @@ export function latestTemplateSchedules(rows: Schedule[]): Schedule[] {
     list.push(row)
     buckets.set(slot, list)
   }
-  const picked: Schedule[] = [...series.values()].map(pickLatestTemplate).filter((row): row is Schedule => !!row)
+  const picked: Schedule[] = [...series.values()].map(pick).filter((row): row is Schedule => !!row)
   buckets.forEach((versions) => {
     if (!templateVersionsConflict(versions)) {
-      const latest = pickLatestTemplate(versions)
+      const latest = pick(versions)
       if (latest) picked.push(latest)
       return
     }
@@ -257,7 +261,7 @@ export function latestTemplateSchedules(rows: Schedule[]): Schedule[] {
       identities.set(key, list)
     })
     identities.forEach((list) => {
-      const latest = pickLatestTemplate(list)
+      const latest = pick(list)
       if (latest) picked.push(latest)
     })
   })
@@ -328,6 +332,8 @@ export interface CancelledCompareSegment {
   start: string
   end: string
   leaveScheduleId?: number
+  wholeTemplate: boolean
+  template: Schedule
 }
 
 function comparableName(row: Schedule): string {
@@ -440,6 +446,8 @@ export function cancelledCompareSegments(day: number, date: string, weekLessons:
     subtractMinuteRange(range, blockers).forEach((missing) => {
       segments.push({
         key: `${template.id || 'template'}|${missing.start}|${missing.end}`,
+        template,
+        wholeTemplate: missing.start === range.start && missing.end === range.end,
         start: fromMinutes(missing.start),
         end: fromMinutes(missing.end),
         leaveScheduleId: coveringLeaveId(template, missing.start, missing.end, lessons),
@@ -464,32 +472,6 @@ export function visibleLeaveSlices(lesson: Schedule, weekLessons: Schedule[], se
     remaining = remaining.flatMap((part) => subtractMinuteRange(part, [claim]))
   })
   return remaining.map((item) => ({ start: fromMinutes(item.start), end: fromMinutes(item.end) }))
-}
-
-export function echoActionTime(row: Schedule | undefined, status: 'leave' | 'delete'): string {
-  if (!row) return ''
-  const reason = status === 'leave' ? String(row.leaveReason || '').trim() : ''
-  if (reason) return reason
-  const raw = String(row.updateTime || row.createTime || '').trim()
-  if (!raw) return ''
-  const text = raw.replace('T', ' ').replace(/-/g, '/').slice(0, 19)
-  return `${status === 'leave' ? '请假时间' : '删除时间'}：${text}`
-}
-
-export function templateEchoForCell(day: number, date: string, start: string, lesson: Schedule | undefined, weekLessons: Schedule[], templates: Schedule[]) {
-  const template = templates.find((item) => Number(item.dayOfWeek) === day && clockText(item.startTime) === start)
-  if (!template || !scheduleName(template)) return undefined
-  const weekSlot = weekLessons.filter((item) => item.scheduleDate === date && clockText(item.startTime) === start)
-  const leave = weekSlot.find((item) => Number(item.uiChangeStatus) === 3)
-  const active = lesson && lesson.scheduleDate === date ? lesson : weekSlot.find((item) => Number(item.uiChangeStatus) !== 3)
-  const status = leave ? 'leave' as const : 'delete' as const
-  if (!active) {
-    return { name: scheduleName(template), status, scheduleId: Number(leave?.id || 0), time: echoActionTime(leave || template, status) }
-  }
-  if (Number(active.uiChangeStatus) === 4 || leave || !lessonsMatch(template, active)) {
-    return { name: scheduleName(template), status, scheduleId: Number((leave || active).id || 0), time: echoActionTime(leave || template, status) }
-  }
-  return undefined
 }
 
 export function clockText(value?: string): string {
