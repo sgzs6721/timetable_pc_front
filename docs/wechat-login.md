@@ -10,7 +10,7 @@
 ## 开放平台配置
 
 - 在微信开放平台创建并审核“网站应用”，把生产域名加入授权回调域。
-- 回调页面需要由 SPA 服务器回退到 `index.html`，完整地址默认为 `https://worktable.devtesting.top/login/wechat`。
+- 回调页面需要由 SPA 服务器回退到 `index.html`，完整地址默认为 `https://worktable.thundernet.cn/login/wechat`。
 - 回调地址优先使用后端 config 接口的 `redirectUri`，其次使用构建变量 `VITE_WECHAT_REDIRECT_URI`，最后才使用当前站点的 `/login/wechat`。
 - `AppSecret` 只能保存在后端，不能放进 Vite 环境变量或浏览器代码。
 
@@ -23,7 +23,7 @@ GET /auth/wechat-web/config
   "data": {
     "enabled": true,
     "appId": "微信开放平台网站应用 AppID",
-    "redirectUri": "https://worktable.devtesting.top/login/wechat"
+    "redirectUri": "https://worktable.thundernet.cn/login/wechat"
   }
 }
 ```

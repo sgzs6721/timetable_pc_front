@@ -3,7 +3,7 @@ import { clearAuthentication, getOrgId, getToken, rememberLoginRedirect } from '
 import { isMaintenanceResponse, redirectToMaintenance } from '../maintenance'
 import type { ApiResult } from './types'
 
-const ONLINE_API_BASE_URL = 'https://timetable.devtesting.top/api'
+const ONLINE_API_BASE_URL = 'https://timetable.thundernet.cn/api'
 
 function localApiBaseUrl(): string {
   const configured = import.meta.env.VITE_LOCAL_API_BASE_URL
@@ -17,7 +17,7 @@ export function resolveApiBaseUrl(): string {
     return localApiBaseUrl()
   }
   const { hostname } = window.location
-  if (hostname === 'worktable.devtesting.top') {
+  if (hostname === 'worktable.thundernet.cn') {
     return ONLINE_API_BASE_URL
   }
   return import.meta.env.VITE_API_BASE_URL || ONLINE_API_BASE_URL
