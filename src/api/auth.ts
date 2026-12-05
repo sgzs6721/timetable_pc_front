@@ -1,4 +1,5 @@
-import { getData, postData, putData, uploadData } from './http'
+import axios from 'axios'
+import { resolveApiBaseUrl, getData, postData, putData, uploadData } from './http'
 import type { LoginVO, UserInfo, WechatWebConfig } from './types'
 
 export function loginByPassword(phone: string, password: string): Promise<LoginVO> {
@@ -17,8 +18,8 @@ export function getUserInfo(): Promise<UserInfo> {
   return getData<UserInfo>('/auth/userinfo')
 }
 
-export function logout(): Promise<void> {
-  return postData<void>('/auth/logout')
+export async function logout(token: string): Promise<void> {
+  await axios.post(`${resolveApiBaseUrl()}/auth/logout`, null, { headers: { Authorization: `Bearer ${token}` }, timeout: 3000 })
 }
 
 export function uploadAvatar(file: File): Promise<UserInfo> {

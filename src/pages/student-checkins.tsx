@@ -8,31 +8,42 @@ import type { Student, Card, Named, PayRecord, CheckRecord } from './students-mo
 import { buildCheckInCoachSelection } from './student-card-desk'
 import { CheckInCoursePicker } from './student-quick-checkin'
 import { isTransferInRecord } from './student-payments'
-import { CardRecordTabs, boundedDateMax, cardBalanceView, checkInBlockReason, checkInBounds, personName } from './students-domain'
+import { boundedDateMax, cardBalanceView, checkInBlockReason, checkInBounds, personName } from './students-domain'
 import { consumeItemReferenceKey, isCampusServiceConsumeItem, resolveConsumeItemReferenceFields } from './consume-item'
 import { checkInCoachSelectionError, checkInCoachSubmitPayload } from './checkin-skip-teacher'
 import { CheckInTeacherHoursSwitch, SkipTeacherHoursTag } from './checkin-teacher-hours'
+import { CheckHistoryPages } from './student-check-pages'
+import type { HistoryGroup } from './student-check-feed'
 
-export function CheckInPanel(props: { student: Student; rows: CheckRecord[]; payments: PayRecord[]; groups: Named[]; financialHidden: boolean; coaches: Named[]; focusCardId?: number; onCardChange?: (cardId?: number) => void; onCheckIn: (cardId?: number) => void; onChanged: () => Promise<void>; manage: boolean }) {
-  const [cardId, setCardId] = useState<number | undefined>(props.focusCardId)
-  useEffect(() => { setCardId(props.focusCardId) }, [props.focusCardId])
-  return (
-    <div className="student-record-page student-check-history">
-      <CardRecordTabs cards={props.student.cards} rows={props.rows} focusId={props.focusCardId} onCardChange={(nextId) => {
-        setCardId(nextId)
-        props.onCardChange?.(nextId)
-      }}>
-        {(rows, card) => <CheckInCard student={props.student} card={card} rows={rows} payments={props.payments} groups={props.groups} financialHidden={props.financialHidden} coaches={props.coaches} onChanged={props.onChanged} manage={props.manage} onCheckIn={() => props.onCheckIn(card?.id || cardId)} />}
-      </CardRecordTabs>
-    </div>
-  )
+type SummaryRow = Omit<CheckRecord, 'id'> & { historyRecordCount?: number }
+
+interface CheckInCardProps {
+  student: Student
+  card?: Card
+  rows: CheckRecord[]
+  history?: {
+    groups: HistoryGroup[]
+    throughId?: number
+    groupCount: number
+    active: boolean
+    refresh: () => void
+  }
+  payments: PayRecord[]
+  groups: Named[]
+  financialHidden: boolean
+  coaches: Named[]
+  onChanged: () => Promise<void>
+  manage: boolean
+  onCheckIn?: () => void
 }
 
-export function CheckInCard(props: { student: Student; card?: Card; rows: CheckRecord[]; payments: PayRecord[]; groups: Named[]; financialHidden: boolean; coaches: Named[]; onChanged: () => Promise<void>; manage: boolean; onCheckIn?: () => void }) {
+export function CheckInCard(props: CheckInCardProps) {
   const [selected, setSelected] = useState<string[]>([])
-  const summary = checkInSummary(props.rows, props.card, props.student, props.financialHidden, props.coaches)
-  const rowKey = props.rows.map((row) => `${row.id}:${checkInChipKey(row, summary.special, props.coaches)}`).join('|')
-  const visible = selected.length ? props.rows.filter((row) => selected.includes(checkInChipKey(row, summary.special, props.coaches))) : props.rows
+  const summaryRows = props.history?.groups || props.rows
+  const summary = checkInSummary(summaryRows, props.card, props.student, props.financialHidden, props.coaches)
+  const rowKey = summary.chips.map((item) => item.key).join('|')
+  const matches = (row: SummaryRow) => !selected.length || selected.includes(checkInChipKey(row, summary.special, props.coaches))
+  const groups = props.history?.groups.filter(matches) || []
   useEffect(() => {
     const keys = new Set(summary.chips.map((item) => item.key))
     setSelected((current) => {
@@ -40,6 +51,66 @@ export function CheckInCard(props: { student: Student; card?: Card; rows: CheckR
       return next.join('|') === current.join('|') ? current : next
     })
   }, [rowKey, props.card?.id, summary.special])
+  function renderTimeline(records: CheckRecord[], remaining: number) {
+    const last = records[records.length - 1]
+    const oldest = last && chronologicalSortKey(last.consumeDate, last.createTime, last.id)
+    const payments = remaining && oldest ? props.payments.filter((p) => chronologicalSortKey(p.paymentDate, p.createTime, p.id) > oldest) : props.payments
+    const timeline = buildCheckTimeline(records, payments, props.card, props.student, selected.length === 0 && !summary.serviceOnly, remaining)
+    if (!timeline.length) return (
+      <div className="student-record-empty">
+        <strong>{summaryRows.length ? '没有符合筛选的打卡记录' : (summary.serviceOnly ? '暂无服务记录' : '暂无打卡记录')}</strong>
+        {summaryRows.length ? null : <span>{summary.serviceOnly ? '完成服务打卡后会在这里沉淀展示' : '完成打卡销课后会在这里沉淀展示'}</span>}
+      </div>
+    )
+    return (
+      <div className="check-timeline student-check-list">
+        {timeline.map((item) => {
+          if (item.kind === 'payment') return (
+          <article key={item.id} className={item.tone ? `is-${item.tone}` : 'is-change'}>
+            <header>
+              <strong>课时变动</strong>
+              <span>{item.title}</span>
+              <em>{item.remain}</em>
+            </header>
+            {item.subtitle ? <p>{item.subtitle}</p> : null}
+          </article>
+          )
+          const coach = checkInCoachIdentity(item.record, props.coaches)
+          const skipTeacherHours = checkInSkipsTeacherHours(item.record, props.coaches)
+          const showCoach = !checkInService(item.record) && !skipTeacherHours && coach.name !== '未分配老师'
+          return (
+          <article key={item.record.id}>
+            <header>
+              <strong>{checkInService(item.record) ? (item.record.courseTypeLabel || item.record.courseName || '服务消费') : (item.record.courseName || item.record.courseTypeLabel || '课程')}</strong>
+              {showCoach ? <span className={coach.inactive ? 'is-inactive' : undefined}>{coach.name}</span> : null}
+              {skipTeacherHours ? <SkipTeacherHoursTag /> : null}
+              {item.sequence ? <em>#{item.sequence}</em> : null}
+              {props.manage ? (
+              <Space>
+                <CheckEditor record={item.record} student={props.student} card={props.card} payments={props.payments} groups={props.groups} coaches={props.coaches} onSaved={props.onChanged} />
+                <Popconfirm title={consumptionDeleteText(item.record)} onConfirm={async () => {
+                  try {
+                    await delJson(`/consumptions/${item.record.id}`)
+                    message.success('已删除')
+                    await props.onChanged()
+                  } catch (error) {
+                    message.error(tell(error, '删除失败'))
+                  }
+                }}>
+                  <Button type="link" danger>删除</Button>
+                </Popconfirm>
+              </Space>
+              ) : null}
+            </header>
+            <p>{checkInMeta(item.record, props.financialHidden, props.card)}</p>
+            {formatCheckInTime(item.record.createTime) ? <p>打卡时间：{formatCheckInTime(item.record.createTime)}</p> : null}
+            {checkInRemark(item.record) ? <p>备注：{checkInRemark(item.record)}</p> : null}
+          </article>
+          )
+        })}
+      </div>
+    )
+  }
   return (
     <div className="student-record-card-page">
       <section className="student-record-summary student-check-summary">
@@ -62,63 +133,11 @@ export function CheckInCard(props: { student: Student; card?: Card; rows: CheckR
           ))}
         </div>
       ) : null}
-      {(() => {
-        const timeline = buildCheckTimeline(visible, props.payments, props.card, props.student, selected.length === 0 && !summary.serviceOnly)
-        if (!timeline.length) return (
-          <div className="student-record-empty">
-            <strong>{props.rows.length ? '没有符合筛选的打卡记录' : (summary.serviceOnly ? '暂无服务记录' : '暂无打卡记录')}</strong>
-            {props.rows.length ? null : <span>{summary.serviceOnly ? '完成服务打卡后会在这里沉淀展示' : '完成打卡销课后会在这里沉淀展示'}</span>}
-          </div>
-        )
-        return (
-          <div className="check-timeline student-check-list">
-            {timeline.map((item) => {
-              if (item.kind === 'payment') return (
-              <article key={item.id} className={item.tone ? `is-${item.tone}` : 'is-change'}>
-                <header>
-                  <strong>课时变动</strong>
-                  <span>{item.title}</span>
-                  <em>{item.remain}</em>
-                </header>
-                {item.subtitle ? <p>{item.subtitle}</p> : null}
-              </article>
-              )
-              const coach = checkInCoachIdentity(item.record, props.coaches)
-              const skipTeacherHours = checkInSkipsTeacherHours(item.record, props.coaches)
-              const showCoach = !checkInService(item.record) && !skipTeacherHours && coach.name !== '未分配老师'
-              return (
-              <article key={item.record.id}>
-                <header>
-                  <strong>{checkInService(item.record) ? (item.record.courseTypeLabel || item.record.courseName || '服务消费') : (item.record.courseName || item.record.courseTypeLabel || '课程')}</strong>
-                  {showCoach ? <span className={coach.inactive ? 'is-inactive' : undefined}>{coach.name}</span> : null}
-                  {skipTeacherHours ? <SkipTeacherHoursTag /> : null}
-                  {item.sequence ? <em>#{item.sequence}</em> : null}
-                  {props.manage ? (
-                  <Space>
-                    <CheckEditor record={item.record} student={props.student} card={props.card} payments={props.payments} groups={props.groups} coaches={props.coaches} onSaved={props.onChanged} />
-                    <Popconfirm title={consumptionDeleteText(item.record)} onConfirm={async () => {
-                      try {
-                        await delJson(`/consumptions/${item.record.id}`)
-                        message.success('已删除')
-                        await props.onChanged()
-                      } catch (error) {
-                        message.error(tell(error, '删除失败'))
-                      }
-                    }}>
-                      <Button type="link" danger>删除</Button>
-                    </Popconfirm>
-                  </Space>
-                  ) : null}
-                </header>
-                <p>{checkInMeta(item.record, props.financialHidden, props.card)}</p>
-                {formatCheckInTime(item.record.createTime) ? <p>打卡时间：{formatCheckInTime(item.record.createTime)}</p> : null}
-                {checkInRemark(item.record) ? <p>备注：{checkInRemark(item.record)}</p> : null}
-              </article>
-              )
-            })}
-          </div>
-        )
-      })()}
+      {props.history ? <CheckHistoryPages active={props.history.active} studentId={props.student.id} throughId={props.history.throughId}
+        total={groups.reduce((sum, row) => sum + row.historyRecordCount, 0)} refresh={props.history.refresh}
+        groupKeys={groups.length === props.history.groupCount ? undefined : groups.map((row) => row.historyGroupKey).join(',')}>
+        {renderTimeline}
+      </CheckHistoryPages> : renderTimeline(props.rows.filter(matches), 0)}
     </div>
   )
 }
@@ -192,7 +211,7 @@ export function chronologicalSortKey(dateText?: string, createTime?: string, id?
   return `${datePart} ${timePart} ${idPart}`
 }
 
-export function buildCheckTimeline(records: CheckRecord[], payments: PayRecord[], card: Card | undefined, student: Student, showPayments: boolean) {
+export function buildCheckTimeline(records: CheckRecord[], payments: PayRecord[], card: Card | undefined, student: Student, showPayments: boolean, remaining = 0) {
   const scopedPayments = showPayments && card?.id
     ? payments.filter((item) => !item.studentCardId || item.studentCardId === card.id)
     : []
@@ -207,7 +226,7 @@ export function buildCheckTimeline(records: CheckRecord[], payments: PayRecord[]
   })
   events.sort((left, right) => left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : (left.kind === right.kind ? left.id - right.id : left.kind === 'payment' ? -1 : 1))
   const sequence = new Map<number, number>()
-  let nextSequence = 0
+  let nextSequence = remaining
   events.forEach((event) => {
     if (event.kind !== 'consumption') return
     nextSequence += 1
@@ -249,11 +268,11 @@ export function checkInAmountText(value: number): string {
   return `${integerPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${decimalPart}`
 }
 
-export function checkInService(row: CheckRecord): boolean {
+export function checkInService(row: SummaryRow): boolean {
   return isCampusServiceConsumeItem(row)
 }
 
-export function checkInCoachIdentity(row: CheckRecord, coaches: Named[]): { key: string; name: string; inactive: boolean; gender: '' | 'male' | 'female' } {
+export function checkInCoachIdentity(row: SummaryRow, coaches: Named[]): { key: string; name: string; inactive: boolean; gender: '' | 'male' | 'female' } {
   const explicitIds = Array.from(new Set((row.coachIds || []).map(Number).filter((id) => id > 0)))
   const rawId = Number(row.coachId || explicitIds[0] || 0)
   const rawName = String(row.coachName || '').trim().replace(/^未分配老师$/, '')
@@ -298,11 +317,11 @@ export function recordCoachIds(row: CheckRecord, coaches: Named[]): number[] {
   return Array.from(new Set(matched))
 }
 
-export function checkInSkipsTeacherHours(row: CheckRecord, coaches: Named[] = []): boolean {
+export function checkInSkipsTeacherHours(row: SummaryRow, coaches: Named[] = []): boolean {
   return !checkInService(row) && !checkInCoachIdentity(row, coaches).key
 }
 
-export function checkInChipKey(row: CheckRecord, special: boolean, coaches: Named[] = []): string {
+export function checkInChipKey(row: SummaryRow, special: boolean, coaches: Named[] = []): string {
   if (special) {
     const reference = consumeItemReferenceKey(row)
     if (checkInService(row)) return `service:${reference || row.courseName || row.courseTypeLabel || 'service'}`
@@ -311,7 +330,7 @@ export function checkInChipKey(row: CheckRecord, special: boolean, coaches: Name
   return checkInSkipsTeacherHours(row, coaches) ? 'coach-name:不计老师课时' : checkInCoachIdentity(row, coaches).key
 }
 
-export function checkInSummary(rows: CheckRecord[], card: Card | undefined, student: Student, hidden: boolean, coaches: Named[] = []) {
+export function checkInSummary(rows: SummaryRow[], card: Card | undefined, student: Student, hidden: boolean, coaches: Named[] = []) {
   const category = String(card?.cardCategory || student.cardCategory || 'HOURS').toUpperCase()
   const courseCategory = card?.courseCategory ?? student.courseCategory
   const special = category === 'STORED_VALUE' || category === 'PERIOD'
@@ -330,7 +349,7 @@ export function checkInSummary(rows: CheckRecord[], card: Card | undefined, stud
       serviceCount += hours
       return
     }
-    lessonCount += 1
+    lessonCount += row.historyRecordCount ?? 1
     totalHours += hours
     const key = String(consumeItemReferenceKey(row) || row.courseName || row.courseTypeLabel || '').trim()
     if (key) courseKeys.add(key)

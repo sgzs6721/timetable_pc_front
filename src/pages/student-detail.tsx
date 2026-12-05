@@ -45,9 +45,7 @@ export function StudentDetail(props: {
   const [paymentCardId, setPaymentCardId] = useState<number | undefined>(cards[0]?.id)
   const [detailTab, setDetailTab] = useState(detailTabKey(props.tab))
   const [paymentSnapshot, setPaymentSnapshot] = useState<{ revision: number; rows: PayRecord[] }>()
-  const [historyNeedsPayments, setHistoryNeedsPayments] = useState(-1)
-  const [fullHistory, setFullHistory] = useState(false)
-  const needPayments = detailTab === 'pay' || !!props.payOpen || historyNeedsPayments === props.detailRevision
+  const needPayments = detailTab === 'pay' || !!props.payOpen || (detailTab === 'check' && props.manage)
   const payments = paymentSnapshot?.revision === props.detailRevision ? paymentSnapshot?.rows || [] : []
   useEffect(() => {
     if (!needPayments || paymentSnapshot?.revision === props.detailRevision) return
@@ -342,11 +340,8 @@ export function StudentDetail(props: {
             <StudentCheckHistory
               key={`${student.id}:${props.detailRevision}`}
               active={detailTab === 'check'}
-              fullHistory={fullHistory}
-              onOverview={() => setFullHistory(true)}
-              onComplete={() => setHistoryNeedsPayments(props.detailRevision)}
+              fullPayments={payments}
               student={student}
-              payments={payments}
               groups={props.groups}
               financialHidden={props.financialHidden}
               coaches={props.coaches}

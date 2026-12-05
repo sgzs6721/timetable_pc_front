@@ -1,3 +1,5 @@
+import { getJson } from '../api/biz'
+
 export interface Campus {
   id: number
   name: string
@@ -29,4 +31,10 @@ export interface Position {
   campusAdmin?: boolean
   sales?: boolean
   campusId?: number
+}
+
+export async function loadPositions(campusId: number) {
+  const rows = await getJson<Position[]>('/org-positions/list', { campusId })
+  const rank = (position: Position) => position.campusAdmin ? 0 : position.sales ? 1 : 2
+  return rows.sort((a, b) => rank(a) - rank(b))
 }

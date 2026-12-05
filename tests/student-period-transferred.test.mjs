@@ -102,7 +102,8 @@ test('详情隐藏分配老师和移除入口，保留老师名字，不增加�
   assert.equal(nodes(assigned).filter((node) => node.type === 'button').length, 0)
 })
 
-test('多卡按当前卡控制操作，另一张有效卡保持在学、可打卡且不能归档', () => {
+test('多卡按当前卡控制操作，另一张有效卡保持在学、可打卡且不能归档', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 26, 12) })
   const active = { ...period, id: 12, fullyTransferred: false, transferOutDate: undefined }
   const multiple = { ...student, cards: [period, active] }
   assert.equal(kit.studentStatusText(multiple), '在学')

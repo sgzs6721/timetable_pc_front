@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { delJson, getJson, postJson, putJson } from '../api/biz'
 import { BusinessDatePicker } from '../components/BusinessDatePicker'
 import { PhoneCopyButton, copyPlainText, tell } from './kit'
-import type { Campus, Person, Position } from './campus-model'
+import { loadPositions, type Campus, type Person, type Position } from './campus-model'
 import { CoachHandoverModal, type CoachHandoverCheck, type StaffOffboardState } from './campus-staff-handover'
 function isIdCard(value: string) {
   const text = value.trim().toUpperCase()
@@ -60,9 +60,10 @@ function staffFormError(values: { nickname?: string; phone?: string; gender?: st
   return ''
 }
 
-function staffEditSnapshot(values: { idCard?: string; gender?: string; positionId?: number; status?: number; isSubstituteTeacher?: boolean; autoCreateOneToOneCourse?: boolean; oneToOneCourseName?: string; hireDate?: string }) {
+function staffEditSnapshot(values: { phone?: string; idCard?: string; gender?: string; positionId?: number; status?: number; isSubstituteTeacher?: boolean; autoCreateOneToOneCourse?: boolean; oneToOneCourseName?: string; hireDate?: string }) {
   const substitute = values.isSubstituteTeacher === true
   return {
+    phone: String(values.phone || '').trim(),
     idCard: String(values.idCard || '').trim().toUpperCase(),
     gender: values.gender === 'male' || values.gender === 'female' ? values.gender : '',
     positionId: String(values.positionId ?? ''),
@@ -76,6 +77,7 @@ function staffEditSnapshot(values: { idCard?: string; gender?: string; positionI
 
 function staffEditBaseline(person: Person, origin: { auto: boolean; name: string }) {
   return staffEditSnapshot({
+    phone: person.phone,
     idCard: person.idCard,
     gender: person.gender,
     positionId: person.positionId,
@@ -89,6 +91,7 @@ function staffEditBaseline(person: Person, origin: { auto: boolean; name: string
 
 function StaffEditSaveButton(props: { person: Person; origin: { auto: boolean; name: string }; loading: boolean }) {
   const form = Form.useFormInstance()
+  const phone = Form.useWatch('phone', form)
   const idCard = Form.useWatch('idCard', form)
   const gender = Form.useWatch('gender', form)
   const positionId = Form.useWatch('positionId', form)
@@ -97,7 +100,7 @@ function StaffEditSaveButton(props: { person: Person; origin: { auto: boolean; n
   const autoCreateOneToOneCourse = Form.useWatch('autoCreateOneToOneCourse', form)
   const oneToOneCourseName = Form.useWatch('oneToOneCourseName', form)
   const hireDate = Form.useWatch('hireDate', form)
-  const same = JSON.stringify(staffEditSnapshot({ idCard, gender, positionId, status, isSubstituteTeacher, autoCreateOneToOneCourse, oneToOneCourseName, hireDate })) === JSON.stringify(staffEditBaseline(props.person, props.origin))
+  const same = JSON.stringify(staffEditSnapshot({ phone, idCard, gender, positionId, status, isSubstituteTeacher, autoCreateOneToOneCourse, oneToOneCourseName, hireDate })) === JSON.stringify(staffEditBaseline(props.person, props.origin))
   return <Button type="primary" htmlType="submit" disabled={props.loading || same}>保存</Button>
 }
 
@@ -122,7 +125,7 @@ export function Teachers({ campusId, canImportCampusStaff, onCampusChanged }: { 
   async function load() {
     if (!campusId) return
     setRows(await getJson(`/campus-teacher/campus/${campusId}`))
-    setPositions(await getJson('/org-positions/list', { campusId }))
+    setPositions(await loadPositions(campusId))
     setCampuses(canImportCampusStaff ? await getJson('/campus/list') : [])
   }
   useEffect(() => { load().catch((error) => message.error(tell(error, '老师加载失败'))) }, [campusId, canImportCampusStaff])
@@ -220,7 +223,7 @@ export function Teachers({ campusId, canImportCampusStaff, onCampusChanged }: { 
           <Button type="primary" onClick={() => {
             setPositions([])
             setAdding(true)
-            getJson<Position[]>('/org-positions/list', { campusId }).then(setPositions)
+            loadPositions(campusId).then(setPositions)
               .catch((error) => message.error(tell(error, '职位加载失败')))
           }}>添加老师</Button>
         </div>
@@ -481,15 +484,19 @@ export function Teachers({ campusId, canImportCampusStaff, onCampusChanged }: { 
                 }
               }
               try {
-                await putJson(`/org-members/coaches/${editing.id}`, {
-                  ...values,
+                const { phone, ...fields } = values
+                const number = String(phone || '').trim()
+                const contactPhone = number !== String(editing.phone || '').trim() ? number : undefined
+                const saved = await putJson<Person>(`/org-members/coaches/${editing.id}`, {
+                  ...fields,
                   campusId,
                   nickname: String(editing.nickname || editing.displayName || '').trim(),
-                  phone: String(editing.phone || '').trim(),
+                  contactPhone,
                   idCard: String(values.idCard || '').trim().toUpperCase() || undefined,
                   autoCreateOneToOneCourse: substitute && !!values.autoCreateOneToOneCourse,
                   oneToOneCourseName: substitute && values.autoCreateOneToOneCourse ? String(values.oneToOneCourseName || '').trim() : undefined,
                 })
+                if (contactPhone && saved?.phone !== contactPhone) throw new Error('联系方式未保存，请刷新后重试')
                 message.success('修改成功')
                 setEditing(null)
                 await load()
@@ -504,7 +511,7 @@ export function Teachers({ campusId, canImportCampusStaff, onCampusChanged }: { 
             }}
           >
             <Form.Item name="nickname" label="姓名"><Input maxLength={6} disabled /></Form.Item>
-            <Form.Item name="phone" label="手机号"><Input maxLength={11} disabled /></Form.Item>
+            <Form.Item name="phone" label="联系方式" extra="仅用于本校区联系" rules={[{ required: true, message: '请输入联系方式' }]}><Input maxLength={11} inputMode="tel" /></Form.Item>
             <Form.Item name="hireDate" label="入职日期" extra="用于按记薪周期统计固定工资" rules={[{ required: true, message: '请选择入职日期' }]}><BusinessDatePicker /></Form.Item>
             <Form.Item name="idCard" label="身份证号"><Input maxLength={18} /></Form.Item>
             <Form.Item label="出生日期" shouldUpdate>
@@ -568,7 +575,7 @@ export function Positions({ campusId }: { campusId: number | null }) {
   const [createForm] = Form.useForm()
   async function load() {
     if (!campusId) return
-    setRows(await getJson('/org-positions/list', { campusId }))
+    setRows(await loadPositions(campusId))
   }
   useEffect(() => { load().catch(() => undefined) }, [campusId])
   if (!campusId) return <p>请先选择校区。</p>

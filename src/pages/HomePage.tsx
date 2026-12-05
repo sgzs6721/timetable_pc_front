@@ -1,13 +1,13 @@
-import { Button, Form, Input, Modal, Spin, Table, Tabs, message } from 'antd'
+import { Button, Form, Input, Modal, Spin, Steps, Table, Tabs, message } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getJson, postJson } from '../api/biz'
-import { setOrgId } from '../session'
+import { setCampusId, setOrgId } from '../session'
 import { loadHome } from '../api/home'
 import type { HomeBootstrap, Organization, ScheduleItem, UserInfo } from '../api/types'
-import { marketingAccessProblem, subscriptionBlocksPath, subscriptionExpiredText } from '../access'
+import { isSubscriptionExpired, marketingAccessProblem, subscriptionBlocksPath, subscriptionExpiredText } from '../access'
 import { navForUser } from '../nav'
-import { AppIcon, EmptyState, PageHead, money, todayIso, useShell } from './kit'
+import { AppIcon, PageHead, money, todayIso, useShell } from './kit'
 import { OVERVIEW_SLOT_LIMIT, countDistinctStudents } from './home-overview'
 import { OrganizationCreateModal, type OrganizationCreateValues } from './organization-create-modal'
 import { isCampusServiceConsumeItem } from './consume-item'
@@ -160,13 +160,22 @@ function accountName(user?: UserInfo | null): string {
   return user?.nickname || user?.nickName || user?.phone || '欢迎回来'
 }
 
+function SetupStep({ campus, onCreate }: { campus?: boolean; onCreate: () => void }) {
+  return <section className="work-card home-setup">
+    <Steps size="small" current={campus ? 1 : 0} items={[{ title: '机构信息' }, { title: '校区设置' }]} />
+    <h2>{campus ? '添加第一个校区' : '创建你的第一家机构'}</h2>
+    <p>{campus ? '添加上课地点后，就可以管理学员、安排课程。' : '先填写机构信息，再添加校区，开始安排教学。'}</p>
+    <Button type="primary" onClick={onCreate}>{campus ? '创建校区' : '创建机构'}</Button>
+  </section>
+}
+
 export function HomePage() {
   const shell = useShell()
   const navigate = useNavigate()
   const [home, setHome] = useState<HomeBootstrap | null>(shell.home)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
-  const [day, setDay] = useState<DayTab>('today')
+  const [preferredDay, setDay] = useState<DayTab>('today')
   const [memberLessons, setMemberLessons] = useState<ScheduleItem[]>([])
   const [overviewTimetables, setOverviewTimetables] = useState<MemberTimetable[]>([])
   const [creatingOrg, setCreatingOrg] = useState(false)
@@ -201,15 +210,15 @@ export function HomePage() {
       })
   }, [campusId, currentOrg, shell.campuses, shell.leadsEnabled, shell.marketingEnabled, user, view])
 
-  async function fetchMemberDay(nextUser: UserInfo | null | undefined, nextCampusId: number | null, nextDay: DayTab): Promise<ScheduleItem[]> {
+  async function fetchMemberLessons(nextUser: UserInfo | null | undefined, nextCampusId: number | null): Promise<ScheduleItem[]> {
     const coachId = Number(nextUser?.orgMemberId || 0)
     if (coachId <= 0) {
       return []
     }
-    const date = nextDay === 'today' ? todayIso() : shiftIso(todayIso(), 1)
+    const startDate = todayIso()
     const [timetableResult, lessonResult] = await Promise.allSettled([
       getJson<MemberTimetable[]>('/timetables/list'),
-      getJson<ScheduleItem[]>(`/schedules/coach/${coachId}`, { date }),
+      getJson<ScheduleItem[]>(`/schedules/coach/${coachId}`, { startDate, endDate: shiftIso(startDate, 1) }),
     ])
     const timetablesLoaded = timetableResult.status === 'fulfilled'
     const timetables = timetablesLoaded ? timetableResult.value || [] : []
@@ -232,14 +241,15 @@ export function HomePage() {
     const nextUser = home.user || shell.user
     const org = (home.organizations || []).find((item) => item.id === home.currentOrgId) || null
     const nextCampusId = home.resolvedCampusId || shell.campusId
-    if (homeView(nextUser, org, nextCampusId) !== 'substitute') {
+    if (!org || !nextCampusId || homeView(nextUser, org, nextCampusId) !== 'substitute') {
       setMemberLessons([])
       return () => {
         active = false
       }
     }
     setRefreshing(true)
-    fetchMemberDay(nextUser, nextCampusId, day)
+    setMemberLessons([])
+    fetchMemberLessons(nextUser, nextCampusId)
       .then((lessons) => {
         if (active) setMemberLessons(lessons)
       })
@@ -254,10 +264,10 @@ export function HomePage() {
     return () => {
       active = false
     }
-  }, [day, home])
+  }, [home, shell.campusId])
 
   useEffect(() => {
-    if (!managerView) {
+    if (!managerView || !campusId) {
       setOverviewTimetables([])
       return
     }
@@ -267,10 +277,12 @@ export function HomePage() {
   }, [campusId, managerView, home?.currentOrgId])
 
   const dashboard = home?.dashboard
-  const schedules = (managerView
-    ? (day === 'today' ? dashboard?.todaySchedules || [] : dashboard?.tomorrowSchedules || [])
-    : memberLessons
-  ).filter(activeSchedule)
+  const today = todayIso()
+  const forDay = (date: string) => memberLessons.filter((row) => (row.scheduleDate || row.displayDateStr) === date)
+  const todayRows = (managerView ? dashboard?.todaySchedules || [] : forDay(today)).filter(activeSchedule)
+  const tomorrowRows = (managerView ? dashboard?.tomorrowSchedules || [] : forDay(shiftIso(today, 1))).filter(activeSchedule)
+  const day = todayRows.length && tomorrowRows.length ? preferredDay : tomorrowRows.length ? 'tomorrow' : 'today'
+  const schedules = day === 'today' ? todayRows : tomorrowRows
   const timetableById = useMemo(() => new Map(overviewTimetables.map((item) => [item.id, item])), [overviewTimetables])
   const metrics = useMemo(() => {
     const students = countDistinctStudents(schedules)
@@ -283,9 +295,6 @@ export function HomePage() {
   }, [dashboard, day, schedules, timetableById])
   const coachRows = useMemo(() => groupByCoach(schedules, timetableById), [schedules, timetableById])
   const dayText = day === 'today' ? '今日' : '明日'
-  const emptySchedule = day === 'today'
-    ? (view === 'campus' ? '今天还没有课程安排' : '今天暂无课程安排')
-    : '明天暂无课程安排'
   const legend = useMemo(() => {
     const seen = new Set<number>()
     return schedules.flatMap((item) => {
@@ -359,7 +368,9 @@ export function HomePage() {
       description: String(values.description || '').trim(),
       campusAdminManageSalary: values.campusAdminManageSalary ? 1 : 0,
     })
-    if (created?.id) setOrgId(created.id)
+    if (!created?.id) throw new Error('机构创建结果缺少机构编号，请刷新首页')
+    setOrgId(created.id)
+    setCampusId(null)
     let collaboratorError = ''
     try {
       for (const item of values.collaborators || []) {
@@ -372,10 +383,13 @@ export function HomePage() {
     else message.success(values.collaborators?.length ? '机构已创建，协同管理员已加入。' : '机构已创建。请继续填写校区信息。')
     setCreatingOrg(false)
     shell.reload()
-    await openCampusCreator()
   }
 
   async function openCampusCreator() {
+    if (isSubscriptionExpired(user || null, currentOrg)) {
+      message.warning(subscriptionExpiredText(user || null))
+      return
+    }
     try {
       const quota = await getJson<{ canCreate?: boolean; campusCount?: number; campusLimit?: number }>('/campus/quota')
       if (quota.canCreate !== true) {
@@ -447,14 +461,12 @@ export function HomePage() {
   if (!home) return null
 
   if (!(home?.organizations || []).length) {
-    const memberEmpty = homeView(shell.user, null, null) === 'member' || homeView(shell.user, null, null) === 'substitute'
     return (
       <section>
-        <EmptyState
-          title={memberEmpty ? '当前账号还未加入机构' : '创建你的第一家机构'}
-          text="网页端不进入家长端。已绑定手机号的机构用户可以创建机构，或先在小程序加入机构。"
-          action={<Button type="primary" onClick={() => setCreatingOrg(true)}>创建机构</Button>}
-        />
+        <SetupStep onCreate={() => {
+          if (isSubscriptionExpired(user || null)) message.warning(subscriptionExpiredText(user || null))
+          else setCreatingOrg(true)
+        }} />
         <OrganizationCreateModal open={creatingOrg} onClose={() => setCreatingOrg(false)} onSubmit={createOrg} phone={shell.user?.phone} onMembership={() => navigate('/membership')} />
       </section>
     )
@@ -463,14 +475,10 @@ export function HomePage() {
   return (
     <section>
       <PageHead showTitle title={`${dayPartLabel()}，${accountName(user)}`} extra={`${dateHeadline()}${error ? ` · ${error}` : ''}`} />
-      {!shell.campuses.length ? (
-        <EmptyState
-          title="当前机构还没有校区"
-          text="建议先创建校区，后续老师、课程和课表都会更顺畅。"
-          action={<Button type="primary" onClick={() => void openCampusCreator()}>创建校区</Button>}
-        />
+      {!shell.campuses.length && view === 'manager' ? (
+        <SetupStep campus onCreate={() => void openCampusCreator()} />
       ) : null}
-      {managerView ? (
+      {managerView && campusId ? (
         <div className="metric-grid">
           <article className="metric-card"><span>{dayText}课程</span><strong>{metrics.courses}<em>节</em></strong></article>
           <article className="metric-card"><span>{dayText}学员</span><strong>{metrics.students}<em>人</em></strong></article>
@@ -478,19 +486,18 @@ export function HomePage() {
           <article className="metric-card"><span>有课老师</span><strong>{metrics.coaches}<em>位</em></strong></article>
         </div>
       ) : null}
-      {showSchedule ? (
+      {showSchedule && campusId && schedules.length > 0 ? (
         <section className="schedule-card">
           <div className="work-toolbar home-schedule-toolbar">
             <Tabs
               className="tabs-nav-only home-schedule-tabs"
               activeKey={day}
               onChange={(value) => setDay(value as DayTab)}
-              items={[{ key: 'today', label: '今日课程' }, { key: 'tomorrow', label: '明日课程' }]}
+              items={[{ key: 'today', label: '今日课程' }, { key: 'tomorrow', label: '明日课程' }].filter((item) => item.key === 'today' ? todayRows.length : tomorrowRows.length)}
             />
             <Button className="home-schedule-refresh" icon={<AppIcon name="icon-refresh" size={14} />} loading={refreshing} onClick={() => refreshSchedule()}>刷新</Button>
           </div>
           <h2>{managerView ? `${dayText}课程` : `我的${dayText}课程`}</h2>
-          {schedules.length === 0 ? <p className="schedule-meta" style={{ padding: '8px 18px 16px' }}>{emptySchedule}</p> : null}
           {managerView ? coachRows.map((row) => {
             const expanded = expandedOverview[row.id] === true
             const foldable = row.slots.length > OVERVIEW_SLOT_LIMIT

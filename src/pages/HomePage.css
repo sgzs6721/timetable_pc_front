@@ -492,3 +492,16 @@
     display: none;
   }
 }
+
+.home-setup {
+  padding: clamp(20px, 3vw, 36px);
+  margin-bottom: var(--space-4);
+}
+
+.home-setup .ant-steps {
+  max-width: 360px;
+  margin-bottom: 24px;
+}
+
+.home-setup h2 { margin: 0 0 8px; }
+.home-setup p { margin: 0 0 18px; color: var(--muted); }

@@ -161,10 +161,12 @@ export function QuickCheckIn(props: {
     setSkipTeacherHours(false)
     setDates([todayIso()])
     setBatchMode(false)
-    const paymentRequest = getJson<PayRecord[]>(`/payment-records/student/${student.id}`)
-    const usedRequest = getJson<Array<{ consumeDate?: string }>>(`/consumptions/student/${student.id}`).catch(() => [] as Array<{ consumeDate?: string }>)
-    getJson<Student>(`/students/${student.id}`).catch(() => student).then((data) => {
-      if (!active) return null
+    Promise.all([
+      getJson<Student>(`/students/${student.id}`).catch(() => student),
+      getJson<PayRecord[]>(`/payment-records/student/${student.id}`),
+      getJson<string[]>('/consumptions/course-history-dates', { studentId: student.id }),
+    ]).then(([data, paymentRows, historyDates]) => {
+      if (!active) return
       const loaded = data || student
       const preferred = Number(props.preferredCardId || 0)
       const source = activeStudentCards(loaded)
@@ -173,39 +175,34 @@ export function QuickCheckIn(props: {
         const selected = source.find((card) => card.id === preferred)
         message.warning(selected ? checkInBlockReason(loaded, selected) || '当前卡暂无可用权益，不能打卡' : '该卡已不可用')
         props.onClose()
-        paymentRequest.catch(() => undefined)
-        return null
+        return
       }
       if (!eligible.length) {
         message.warning(noEligibleCheckInMessage(loaded, source))
         props.onClose()
-        paymentRequest.catch(() => undefined)
-        return null
+        return
       }
-      return Promise.all([paymentRequest, usedRequest]).then(([paymentRows, consumptionRows]) => {
-        if (!active) return
-        const first = eligible.find((item) => item.id === preferred) || eligible[0]
-        const day = clampQuickCheckInDate(todayIso(), { card: first, records: paymentRows || [], singleCard: eligible.length <= 1, today: todayIso() })
-        setFull({ ...loaded, cards: eligible })
-        setPayments(paymentRows || [])
-        setUsedDates((consumptionRows || []).map((item) => String(item.consumeDate || '')).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))
-        setCardId(first?.id)
-        setDates([day])
-        if (eligible.length > 1) {
-          setReady(true)
-          return
-        }
-        const serviceOnly = (String(first?.cardCategory || '').toUpperCase() === 'STORED_VALUE' || String(first?.cardCategory || '').toUpperCase() === 'PERIOD') && first?.courseCategory === false
-        const paymentChoices = buildQuickCheckInPaymentOptions({ records: paymentRows || [], card: first, groups: props.groups, checkInDate: day, singleCard: true })
-        const serviceChoices = buildQuickCheckInServiceOptions({ records: paymentRows || [], services: props.services, card: first, singleCard: true })
-        const hasCourse = !serviceOnly && paymentChoices.some((item) => item.isSelectable !== false)
-        if (!hasCourse && !serviceChoices.length) {
-          message.warning(serviceOnly ? '暂无可用服务，请先缴费' : '暂无可用于打卡的缴费课程')
-          props.onClose()
-          return
-        }
+      const first = eligible.find((item) => item.id === preferred) || eligible[0]
+      const day = clampQuickCheckInDate(todayIso(), { card: first, records: paymentRows || [], singleCard: eligible.length <= 1, today: todayIso() })
+      setFull({ ...loaded, cards: eligible })
+      setPayments(paymentRows || [])
+      setUsedDates((historyDates || []).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))
+      setCardId(first?.id)
+      setDates([day])
+      if (eligible.length > 1) {
         setReady(true)
-      })
+        return
+      }
+      const serviceOnly = (String(first?.cardCategory || '').toUpperCase() === 'STORED_VALUE' || String(first?.cardCategory || '').toUpperCase() === 'PERIOD') && first?.courseCategory === false
+      const paymentChoices = buildQuickCheckInPaymentOptions({ records: paymentRows || [], card: first, groups: props.groups, checkInDate: day, singleCard: true })
+      const serviceChoices = buildQuickCheckInServiceOptions({ records: paymentRows || [], services: props.services, card: first, singleCard: true })
+      const hasCourse = !serviceOnly && paymentChoices.some((item) => item.isSelectable !== false)
+      if (!hasCourse && !serviceChoices.length) {
+        message.warning(serviceOnly ? '暂无可用服务，请先缴费' : '暂无可用于打卡的缴费课程')
+        props.onClose()
+        return
+      }
+      setReady(true)
     }).catch((error) => {
       if (!active) return
       const text = tell(error, '加载打卡信息失败')

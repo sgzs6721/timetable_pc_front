@@ -25,6 +25,8 @@ export function resolveApiBaseUrl(): string {
 
 export function resolveApiAssetUrl(value: string): string {
   const source = String(value || '').trim()
+  const avatar = source.match(/(?:^|\/)(files\/avatars\/[^?#]+(?:[?#].*)?)$/i)
+  if (avatar && !/^(?:data:|blob:)/i.test(source)) return `${resolveApiBaseUrl().replace(/\/+$/, '')}/${avatar[1]}`
   if (!source || /^(?:https?:|data:|blob:)/i.test(source)) return source
   const root = resolveApiBaseUrl().replace(/\/+$/, '')
   return `${root}${source.startsWith('/') ? '' : '/'}${source}`
@@ -35,7 +37,9 @@ const http = axios.create({
   timeout: 20000,
 })
 
-function expireAccountSession(): void {
+function expireAccountSession(authorization: unknown): void {
+  const token = getToken()
+  if ((authorization || '') !== (token ? `Bearer ${token}` : '')) return
   const { pathname, search, hash } = window.location
   const shouldNavigate = !pathname.startsWith('/login')
   const returnTarget = `${pathname}${search}${hash}`
@@ -67,7 +71,7 @@ http.interceptors.response.use(
     }
     if (body && typeof body.code === 'number' && body.code !== 200) {
       if (body.code === 401) {
-        expireAccountSession()
+        expireAccountSession(response.config.headers.Authorization)
       }
       return Promise.reject(new Error(body.message || '请求失败'))
     }
@@ -80,7 +84,7 @@ http.interceptors.response.use(
     }
     const message = error?.response?.data?.message || error?.message || '网络异常'
     if (error?.response?.status === 401) {
-      expireAccountSession()
+      expireAccountSession(error.config?.headers?.Authorization)
     }
     return Promise.reject(new Error(message))
   },

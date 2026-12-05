@@ -7,6 +7,7 @@ export interface ApiResult<T> {
 export interface LoginVO {
   token: string
   id: number
+  orgMemberId?: number
   nickname?: string
   realName?: string
   avatarUrl?: string

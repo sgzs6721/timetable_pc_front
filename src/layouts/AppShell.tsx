@@ -40,7 +40,7 @@ import { getJson } from '../api/biz'
 import { resolveApiAssetUrl } from '../api/http'
 import type { Campus, HomeBootstrap, Organization, UserInfo } from '../api/types'
 import { navForUser } from '../nav'
-import { clearSession, getCampusId, getOrgId, setCampusId, setOrgId } from '../session'
+import { clearSession, getToken, getCampusId, getOrgId, setCampusId, setOrgId } from '../session'
 
 const { Sider, Header, Content } = Layout
 
@@ -137,13 +137,16 @@ export function AppShell() {
   }, [location.pathname])
 
   async function refresh(): Promise<HomeBootstrap> {
+    const token = getToken()
     const info = await getUserInfo()
+    if (getToken() !== token) throw new Error('登录状态已变化')
     setUser(info)
     const storedOrg = Number(getOrgId()) || undefined
     if (storedOrg) {
       setOrgId(storedOrg)
     }
     const home = await loadHome(Number(getCampusId()) || undefined)
+    if (getToken() !== token) throw new Error('登录状态已变化')
     const orgId = home.currentOrgId || storedOrg || home.organizations?.[0]?.id || null
     if (orgId) {
       setOrgId(orgId)
@@ -260,14 +263,11 @@ export function AppShell() {
     }
   }
 
-  async function onLogout() {
-    try {
-      await logout()
-    } catch {
-      // 本地会话仍然退出。
-    }
+  function onLogout() {
+    const token = getToken()
     clearSession()
     navigate('/login', { replace: true })
+    if (token) void logout(token).catch(() => undefined)
   }
 
   const shell: ShellContext = {

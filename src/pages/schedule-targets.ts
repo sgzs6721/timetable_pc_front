@@ -94,6 +94,11 @@ export function usableCardHours(card?: { remainingHours?: number | null; expired
   return Math.max(0, remaining - (Number.isFinite(expired) ? Math.max(expired, 0) : 0))
 }
 
+export function normalizeScheduleCard(card: CardChoice): CardChoice {
+  if (!isHoursCard(card) || usableCardHours(card) > 0) return card
+  return { ...card, available: false, unavailableReason: card.unavailableReason || '课时不足' }
+}
+
 function hasUsableNonHoursCard(option: TargetOption): boolean {
   return (option.cardOptions || []).some((card) => {
     if (isHoursCard(card)) return false
@@ -351,7 +356,7 @@ export function pricingUnavailable(card: CardChoice): string {
 
 export function pricingChoices(option: TargetOption): PricingChoice[] {
   if (option.targetType !== 'student') return []
-  const cards = (option.cardOptions || []).filter((card) => Number(card.id || 0) > 0)
+  const cards = (option.cardOptions || []).filter((card) => Number(card.id || 0) > 0).map(normalizeScheduleCard)
   const source = cards.length ? cards : [{ id: 0, cardTypeLabel: '', cardCategory: option.cardCategory, courseCategory: option.courseCategory }]
   const choices: PricingChoice[] = []
   for (const card of source) {

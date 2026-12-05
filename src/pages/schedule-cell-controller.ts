@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { getJson } from '../api/biz'
 import { tell } from './kit'
 import { normalizeCheckInOnly, type CourseMember, type Schedule, type TargetOption } from './schedule-model'
-import { CARD_MARKER, cardIdFromPricing, courseMembersWarning, courseTargetWarning, fallbackCourseMembers, minOpenWarning, pricingChoices, resolveMinOpen, resolveMaxOpen, sortTargetOptions, studentScheduleBlock } from './schedule-targets'
+import { CARD_MARKER, cardIdFromPricing, courseMembersWarning, courseTargetWarning, fallbackCourseMembers, normalizeScheduleCard, minOpenWarning, pricingChoices, resolveMinOpen, resolveMaxOpen, sortTargetOptions, studentScheduleBlock } from './schedule-targets'
 import { DAY_LABELS, durationLabel, freeUntil, fromMinutes, parseTrialConfig, toMinutes } from './schedule-board-helpers'
 import { filterActionScheduleRecords } from './schedule-action-records'
 import { templateEchoForCell } from './schedule-cell-template'
@@ -138,7 +138,7 @@ export function useCellDialogController(props: CellDialogProps) {
     }
     const nextChoices = pricingChoices(selected)
     const current = cell?.schedule?.pricingCourseType
-    const match = nextChoices.find((item) => item.pricingCourseType === current) || nextChoices.find((item) => !item.disabled) || nextChoices[0]
+    const match = nextChoices.find((item) => item.pricingCourseType === current && !item.disabled) || nextChoices.find((item) => !item.disabled) || nextChoices[0]
     setPricingKey(match?.key || '')
     setServiceQuantity(cell?.schedule?.serviceQuantity || 1)
     if (selected.coachIds?.length) setCoachIds(cell?.schedule?.targetId === selected.targetId ? (cell.schedule.coachIds || selected.coachIds) : selected.coachIds)
@@ -175,9 +175,16 @@ export function useCellDialogController(props: CellDialogProps) {
           )
         }
         if (!active) return
+        rows = rows.map((member) => {
+          const cardOptions = member.cardOptions?.map(normalizeScheduleCard)
+          if (!cardOptions?.length) return member
+          const available = cardOptions.filter((card) => card.available !== false)
+          const chosen = available.find((card) => card.id === member.defaultStudentCardId) || available[0]
+          return { ...member, cardOptions, defaultStudentCardId: chosen?.id }
+        })
         setMembers(rows)
         setExcluded(cell?.schedule?.excludedStudentIds || [])
-        setMemberCards(Object.fromEntries(rows.map((row) => [row.studentId, Number(row.defaultStudentCardId || row.cardOptions?.find((card) => card.available !== false)?.id || 0)])))
+        setMemberCards(Object.fromEntries(rows.map((row) => [row.studentId, Number(row.defaultStudentCardId || 0)])))
         setMembersLoaded(true)
       })
       .catch(() => {

@@ -1,30 +1,30 @@
 import { getJson } from '../api/biz'
-import type { CheckRecord, PayRecord } from './students-model'
+import type { CheckRecord, Named, PayRecord } from './students-model'
 
-type Action = 'first' | 'next' | 'overview'
-interface WindowResult {
-  consumptions?: CheckRecord[]
-  nextBeforeId?: number | null
-  financialDetailsHidden?: boolean
-  paymentRecords?: PayRecord[]
+export type HistoryGroup = Omit<CheckRecord, 'id'> & { historyGroupKey: string; historyRecordCount: number }
+export interface HistorySummary {
+  historyGroups: HistoryGroup[]
+  throughId?: number
+  paymentRecords: PayRecord[]
+  coaches: Named[]
+  financialDetailsHidden: boolean
 }
 
-interface HistoryState {
-  mode: 'initial' | 'recent' | 'complete'
+export function getHistorySummary(studentId: number) {
+  return getJson<HistorySummary>('/consumptions/course-history-summary', { studentId })
+}
+
+interface PageState {
   rows: CheckRecord[]
-  payments: PayRecord[]
-  hidden: boolean
-  cursor?: number | null
-  busy?: Action
-  failed?: Action
+  loading: boolean
+  error?: 'network' | 'changed'
 }
 
-export function createStudentCheckFeed(studentId: number) {
-  let state: HistoryState = { mode: 'initial', rows: [], payments: [], hidden: true }
-  let version = 0
+export function createStudentCheckFeed(studentId: number, throughId: number | undefined, total: number, groupKeys?: string) {
+  let state: PageState = { rows: [], loading: false }
   const listeners = new Set<() => void>()
-  const update = (next: HistoryState) => {
-    state = next
+  const update = (patch: Partial<PageState>) => {
+    state = { ...state, ...patch }
     listeners.forEach((notify) => notify())
   }
   return {
@@ -33,25 +33,23 @@ export function createStudentCheckFeed(studentId: number) {
       listeners.add(notify)
       return () => { listeners.delete(notify) }
     },
-    async load(action: Action) {
-      if (state.busy && !(action === 'overview' && state.busy === 'next')) return
-      if (action === 'next' && (state.mode !== 'recent' || !state.cursor)) return
-      if (action === 'first' && state.mode !== 'initial') return
-      const current = ++version
-      update({ ...state, busy: action, failed: undefined })
+    async load() {
+      const loaded = state.rows.length
+      if (state.loading || loaded >= total || state.error === 'changed') return
+      update({ loading: true, error: undefined })
       try {
-        const result = await getJson<WindowResult>(action === 'overview' ? '/consumptions/course-tab-bootstrap' : '/consumptions/course-history-window',
-          action === 'next' ? { studentId, beforeId: state.cursor } : { studentId })
-        if (current !== version) return
-        const rows = result.consumptions || []
-        update({
-          mode: action === 'overview' || (action === 'first' && !result.nextBeforeId) ? 'complete' : 'recent',
-          rows: action === 'next' ? state.rows.concat(rows) : rows,
-          payments: result.paymentRecords || [], cursor: result.nextBeforeId,
-          hidden: result.financialDetailsHidden === true || (action === 'next' && state.hidden),
+        const rows = await getJson<CheckRecord[]>('/consumptions/course-history-page', {
+          studentId, throughId, page: 1 + Math.floor(loaded / 20), groupKeys,
         })
+        const ids = new Set(state.rows.map((row) => row.id))
+        for (const row of rows) ids.add(row.id)
+        if (rows.length !== Math.min(20, total - loaded) || ids.size !== loaded + rows.length) {
+          update({ loading: false, error: 'changed' })
+          return
+        }
+        update({ rows: [...state.rows, ...rows], loading: false })
       } catch {
-        if (current === version) update({ ...state, busy: undefined, failed: action })
+        update({ loading: false, error: 'network' })
       }
     },
   }

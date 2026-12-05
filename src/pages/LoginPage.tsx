@@ -35,7 +35,7 @@ export function LoginPage() {
       const login = await loginByPassword(values.phone.trim(), values.password)
       setToken(login.token)
       const user = await getUserInfo().catch(() => null)
-      const pureParent = String(user?.role || login.role || '').toLowerCase() === 'parent' && !Number(user?.orgMemberId || 0)
+      const pureParent = String(user?.role || login.role || '').toLowerCase() === 'parent' && !Number((user || login).orgMemberId || 0)
       if (pureParent) {
         clearAuthentication()
         consumeLoginRedirect()
