@@ -43,17 +43,18 @@ if [ "$DEPLOY_DIR" != "$EXPECTED_DEPLOY_DIR" ]; then
 fi
 
 SSH_OPTS=(-p "$SSH_PORT")
+LOCAL_STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$LOCAL_STAGE"' EXIT
+ARCHIVE="$LOCAL_STAGE/dist.tar.gz"
 
 SSH_KEY_CONTENT="${TIMETABLE_PC_FRONT_SSH_KEY_CONTENT:-}"
-TEMP_SSH_KEY=""
 SSH_CMD=(ssh)
 
 if [ -n "$SSH_KEY_CONTENT" ]; then
-  TEMP_SSH_KEY="$(mktemp)"
+  TEMP_SSH_KEY="$LOCAL_STAGE/deploy.key"
   SSH_KEY_CONTENT="${SSH_KEY_CONTENT//\\n/$'\n'}"
   printf '%s\n' "$SSH_KEY_CONTENT" > "$TEMP_SSH_KEY"
   chmod 600 "$TEMP_SSH_KEY"
-  trap 'rm -f "$TEMP_SSH_KEY"' EXIT
   SSH_OPTS+=(-i "$TEMP_SSH_KEY")
 elif [ -n "${TIMETABLE_PC_FRONT_SSH_PASSWORD:-}" ]; then
   if ! command -v sshpass >/dev/null 2>&1; then
@@ -80,16 +81,20 @@ echo "Building frontend dist..."
 
 test -f "$DIST_DIR/index.html"
 
-echo "Uploading dist..."
+echo "Compressing dist..."
+COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$DIST_DIR" assets icons favicon.ico index.html
+
+echo "Uploading dist.tar.gz..."
 # Stage beside the live directory so a failed upload leaves the current site intact.
-COPYFILE_DISABLE=1 tar -C "$DIST_DIR" -cf - assets icons favicon.ico index.html |
-  run_ssh "set -eu; deploy_dir='$DEPLOY_DIR'"'
+run_ssh "set -eu; deploy_dir='$DEPLOY_DIR'"'
     mkdir -p "$deploy_dir"
     cd -P "$deploy_dir"
     test "$(pwd -P)" = "$deploy_dir"
     stage=$(mktemp -d "${deploy_dir}.stage.XXXXXXXX")
     trap "rm -rf -- $stage" EXIT
-    tar -C "$stage" -xf -
+    cat > "$stage/dist.tar.gz"
+    gzip -t "$stage/dist.tar.gz"
+    tar -xzf "$stage/dist.tar.gz" -C "$stage"
     test -s "$stage/index.html"
     test -d "$stage/assets"
     test -d "$stage/icons"
@@ -101,6 +106,6 @@ COPYFILE_DISABLE=1 tar -C "$DIST_DIR" -cf - assets icons favicon.ico index.html 
     find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     mv -- "$stage/assets" "$stage/icons" "$stage/favicon.ico" .
     mv -- "$stage/index.html" .
-  '
+  ' < "$ARCHIVE"
 
 echo "Deployment finished: $REMOTE:$DEPLOY_DIR"
