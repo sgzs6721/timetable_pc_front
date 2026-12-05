@@ -81,15 +81,26 @@ echo "Building frontend dist..."
 test -f "$DIST_DIR/index.html"
 
 echo "Uploading dist..."
-# Publish the entry page after its static assets are in place.
+# Stage beside the live directory so a failed upload leaves the current site intact.
 COPYFILE_DISABLE=1 tar -C "$DIST_DIR" -cf - assets icons favicon.ico index.html |
-  run_ssh "set -eu; mkdir -p '$DEPLOY_DIR'; cd '$DEPLOY_DIR'"'
-    stage=$(mktemp -d .pc-front.XXXXXXXX)
+  run_ssh "set -eu; deploy_dir='$DEPLOY_DIR'"'
+    mkdir -p "$deploy_dir"
+    cd -P "$deploy_dir"
+    test "$(pwd -P)" = "$deploy_dir"
+    stage=$(mktemp -d "${deploy_dir}.stage.XXXXXXXX")
     trap "rm -rf -- $stage" EXIT
     tar -C "$stage" -xf -
-    cp -R "$stage/assets" "$stage/icons" .
-    mv -f "$stage/favicon.ico" .
-    mv -f "$stage/index.html" .
+    test -s "$stage/index.html"
+    test -d "$stage/assets"
+    test -d "$stage/icons"
+    test -f "$stage/favicon.ico"
+
+    # Concurrent pushes must finish publishing one release before the next cleanup.
+    exec 9<.
+    flock -x 9
+    find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    mv -- "$stage/assets" "$stage/icons" "$stage/favicon.ico" .
+    mv -- "$stage/index.html" .
   '
 
 echo "Deployment finished: $REMOTE:$DEPLOY_DIR"
